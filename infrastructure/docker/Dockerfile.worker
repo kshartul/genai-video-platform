@@ -1,0 +1,53 @@
+# infrastructure/docker/Dockerfile.worker
+# GPU worker: CUDA 12.1 + PyTorch 2.x + all ML deps
+FROM nvcr.io/nvidia/pytorch:24.01-py3 as worker
+
+WORKDIR /app
+
+# System deps
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg libsm6 libxext6 libgl1-mesa-glx git curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python deps — separate layers for better caching
+COPY requirements/base.txt requirements/worker.txt ./requirements/
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir -r requirements/base.txt -r requirements/worker.txt
+
+# HuggingFace Diffusers + PEFT
+RUN pip install --no-cache-dir \
+    diffusers==0.27.2 \
+    peft==0.10.0 \
+    accelerate==0.29.3 \
+    bitsandbytes==0.43.0 \
+    deepspeed==0.14.2 \
+    xformers==0.0.25 \
+    flash-attn==2.5.6 --no-build-isolation
+
+# Wav2Lip
+RUN git clone https://github.com/Rudrabha/Wav2Lip.git /opt/wav2lip && \
+    pip install --no-cache-dir -r /opt/wav2lip/requirements.txt
+
+# App code
+COPY . .
+
+RUN groupadd -r mlworker && useradd -r -g mlworker mlworker && \
+    chown -R mlworker:mlworker /app
+USER mlworker
+
+ENV PYTHONPATH=/app \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TOKENIZERS_PARALLELISM=false \
+    PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:512,expandable_segments:True
+
+# Default: Celery GPU worker
+CMD ["celery", \
+     "-A", "services.queue.celery_tasks.celery_app", \
+     "worker", \
+     "--queues=gpu-high", \
+     "--concurrency=1", \
+     "--loglevel=info", \
+     "--without-heartbeat", \
+     "--without-gossip", \
+     "--without-mingle"]

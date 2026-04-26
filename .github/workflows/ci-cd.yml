@@ -1,0 +1,298 @@
+name: CI/CD — GenAI Video Platform
+
+on:
+  push:
+    branches: [main, develop]
+    paths-ignore:
+      - "infrastructure/terraform/**"
+      - "infrastructure/k8s/**"
+      - ".github/workflows/infra.yml"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "infrastructure/terraform/**"
+      - "infrastructure/k8s/**"
+  release:
+    types: [published]
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  GKE_CLUSTER: genai-video-prod-gke
+  GKE_REGION: us-central1
+  REGISTRY: us-central1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/genai-video
+
+jobs:
+  # ── Lint & static analysis ──────────────────────────────────────────────────
+  lint:
+    name: Lint & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install lint dependencies
+        run: pip install ruff mypy pyright pre-commit
+
+      - name: Ruff lint
+        run: ruff check . --output-format=github
+
+      - name: Ruff format check
+        run: ruff format --check .
+
+      - name: MyPy type check (core + api)
+        run: mypy core/ api/ --ignore-missing-imports --strict
+
+  # ── Unit tests ──────────────────────────────────────────────────────────────
+  test-unit:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements/base.txt \
+                      -r requirements/api.txt \
+                      -r requirements/test.txt
+
+      - name: Run unit tests
+        env:
+          JWT_SECRET_KEY: "ci-test-secret-key-minimum-32-chars!!"
+          DATABASE_URL: "postgresql+asyncpg://test:test@localhost/test"
+          REDIS_URL: "redis://localhost:6379/0"
+          CELERY_BROKER_URL: "redis://localhost:6379/1"
+          CELERY_RESULT_BACKEND: "redis://localhost:6379/2"
+        run: |
+          pytest tests/unit/ tests/test_all.py \
+            -v \
+            --cov=core --cov=api --cov=pipelines/evaluation \
+            --cov-report=xml \
+            --cov-report=term-missing \
+            --cov-fail-under=80 \
+            -x
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage.xml
+          fail_ci_if_error: false
+
+  # ── Integration tests ────────────────────────────────────────────────────────
+  test-integration:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: test-unit
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements/base.txt -r requirements/api.txt -r requirements/test.txt
+
+      - name: Run integration tests
+        env:
+          JWT_SECRET_KEY: "ci-test-secret-key-minimum-32-chars!!"
+          REDIS_URL: "redis://localhost:6379/0"
+          CELERY_BROKER_URL: "redis://localhost:6379/1"
+          CELERY_RESULT_BACKEND: "redis://localhost:6379/2"
+        run: pytest tests/integration/ -v --timeout=60
+
+  # ── Security scan ─────────────────────────────────────────────────────────────
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: 1
+          ignore-unfixed: true
+
+      - name: Run Bandit security linter
+        run: |
+          pip install bandit
+          bandit -r core/ api/ services/ pipelines/ \
+            -ll --skip B101,B601 \
+            -f json -o bandit-report.json || true
+
+  # ── Build & push Docker images ────────────────────────────────────────────────
+  build:
+    name: Build & Push Images
+    runs-on: ubuntu-latest
+    needs: [test-unit, test-integration, security]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    outputs:
+      image-tag: ${{ steps.meta.outputs.tags }}
+      image-digest: ${{ steps.build-api.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker us-central1-docker.pkg.dev
+
+      - name: Extract metadata
+        id: meta
+        run: |
+          echo "tags=${{ env.REGISTRY }}/genai-api:${{ github.sha }}" >> $GITHUB_OUTPUT
+
+      - name: Build and push API image
+        id: build-api
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infrastructure/docker/Dockerfile.api
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/genai-api:${{ github.sha }}
+            ${{ env.REGISTRY }}/genai-api:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push Worker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infrastructure/docker/Dockerfile.worker
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/genai-worker:${{ github.sha }}
+            ${{ env.REGISTRY }}/genai-worker:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ── Database migration ────────────────────────────────────────────────────────
+  db-migrate:
+    name: Run DB Migrations
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.GKE_CLUSTER }}
+          location: ${{ env.GKE_REGION }}
+
+      - name: Run Alembic migration job
+        run: |
+          # Replace IMAGE_TAG and PROJECT_ID in migration job manifest
+          sed -e "s|IMAGE_TAG|${{ github.sha }}|g" \
+              -e "s|PROJECT_ID|${{ env.PROJECT_ID }}|g" \
+              infrastructure/k8s/migration-job.yaml | kubectl apply -f - -n genai-video
+
+          # Wait for migration job to complete (max 5 min)
+          kubectl wait job/db-migration \
+            -n genai-video \
+            --for=condition=complete \
+            --timeout=300s
+
+          # Clean up completed job
+          kubectl delete job db-migration -n genai-video --ignore-not-found
+
+  # ── Deploy to GKE ─────────────────────────────────────────────────────────────
+  deploy:
+    name: Deploy to GKE
+    runs-on: ubuntu-latest
+    needs: db-migrate
+    environment:
+      name: production
+      url: https://api.genai-video.example.com
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.GKE_CLUSTER }}
+          location: ${{ env.GKE_REGION }}
+
+      - name: Update image tags in manifests
+        run: |
+          sed -i "s|IMAGE_TAG|${{ github.sha }}|g" infrastructure/k8s/deployments.yaml
+          sed -i "s|PROJECT_ID|${{ env.PROJECT_ID }}|g" infrastructure/k8s/deployments.yaml
+
+      - name: Apply Kubernetes manifests
+        run: kubectl apply -f infrastructure/k8s/deployments.yaml -n genai-video
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/genai-api -n genai-video --timeout=300s
+          kubectl rollout status deployment/genai-gpu-worker -n genai-video --timeout=300s
+
+      - name: Smoke test
+        run: |
+          API_URL="https://api.genai-video.example.com"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/health/live")
+          echo "Health check returned: $STATUS"
+          [ "$STATUS" = "200" ] || exit 1
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          echo "Deployment failed — triggering rollback"
+          kubectl rollout undo deployment/genai-api -n genai-video
+          kubectl rollout undo deployment/genai-gpu-worker -n genai-video
+
+  # ── Post-deploy evaluation ────────────────────────────────────────────────────
+  post-deploy-eval:
+    name: Post-Deploy Quality Check
+    runs-on: ubuntu-latest
+    needs: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install eval dependencies
+        run: pip install -r requirements/eval.txt
+
+      - name: Run model quality smoke test
+        env:
+          API_KEY: ${{ secrets.PROD_API_KEY }}
+          API_BASE_URL: "https://api.genai-video.example.com"
+        run: python scripts/post_deploy_eval.py --mode text_to_video --num-samples 3

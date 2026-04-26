@@ -1,0 +1,1144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GenAI Video Platform — 3-Phase GCP Deployment Guide</title>
+<style>
+  /* ── Reset & base ─────────────────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { font-size: 14px; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: #f4f6f9;
+    color: #1a2233;
+    line-height: 1.65;
+  }
+
+  /* ── Print ────────────────────────────────────────────────────────────────── */
+  @media print {
+    body { background: white; font-size: 11pt; }
+    .no-print { display: none !important; }
+    .page-break { page-break-before: always; }
+    .cover { page-break-after: always; }
+    pre, code { font-size: 9pt; }
+    h1, h2, h3 { page-break-after: avoid; }
+    tr, pre { page-break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+
+  /* ── Cover page ───────────────────────────────────────────────────────────── */
+  .cover {
+    background: linear-gradient(145deg, #0d1b2a 0%, #1a3a5c 50%, #0d2137 100%);
+    color: white;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 60px 40px;
+  }
+  .cover-logo {
+    font-size: 4rem;
+    margin-bottom: 24px;
+  }
+  .cover h1 {
+    font-size: 2.6rem;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    margin-bottom: 12px;
+    color: white;
+  }
+  .cover .subtitle {
+    font-size: 1.25rem;
+    color: #7eb8f7;
+    margin-bottom: 40px;
+  }
+  .cover-badges {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-bottom: 48px;
+  }
+  .badge {
+    background: rgba(126,184,247,0.15);
+    border: 1px solid rgba(126,184,247,0.4);
+    color: #7eb8f7;
+    padding: 6px 16px;
+    border-radius: 20px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+  .cover-meta {
+    font-size: 0.85rem;
+    color: rgba(255,255,255,0.5);
+    margin-top: 40px;
+  }
+  .cover-phases {
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-top: 32px;
+  }
+  .cover-phase {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    padding: 20px 28px;
+    width: 220px;
+  }
+  .cover-phase .phase-num {
+    font-size: 2rem;
+    font-weight: 800;
+    color: #7eb8f7;
+  }
+  .cover-phase .phase-title {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: white;
+    margin-top: 4px;
+  }
+  .cover-phase .phase-desc {
+    font-size: 0.78rem;
+    color: rgba(255,255,255,0.55);
+    margin-top: 6px;
+  }
+
+  /* ── Print button ─────────────────────────────────────────────────────────── */
+  .print-btn {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    background: #1a56db;
+    color: white;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    z-index: 999;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  }
+  .print-btn:hover { background: #1648c0; }
+
+  /* ── Layout ───────────────────────────────────────────────────────────────── */
+  .content { max-width: 1000px; margin: 0 auto; padding: 48px 32px; }
+
+  /* ── TOC ──────────────────────────────────────────────────────────────────── */
+  .toc {
+    background: white;
+    border: 1px solid #dce3ef;
+    border-radius: 12px;
+    padding: 32px 36px;
+    margin-bottom: 40px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+  }
+  .toc h2 {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: #1a2233;
+    margin-bottom: 20px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid #e8edf5;
+  }
+  .toc ol { padding-left: 20px; }
+  .toc li { margin: 6px 0; }
+  .toc a { color: #1a56db; text-decoration: none; font-size: 0.9rem; }
+  .toc a:hover { text-decoration: underline; }
+  .toc .toc-sub { padding-left: 18px; margin-top: 4px; }
+  .toc .toc-sub li { font-size: 0.85rem; color: #4a5568; }
+
+  /* ── Phase headers ────────────────────────────────────────────────────────── */
+  .phase-header {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 28px 32px;
+    border-radius: 14px;
+    margin: 48px 0 28px 0;
+    color: white;
+  }
+  .phase-header.phase1 { background: linear-gradient(135deg, #1a3a5c 0%, #2563a8 100%); }
+  .phase-header.phase2 { background: linear-gradient(135deg, #1a4731 0%, #1d7a4a 100%); }
+  .phase-header.phase3 { background: linear-gradient(135deg, #4a1a5c 0%, #8b2fc9 100%); }
+  .phase-num-big {
+    font-size: 3rem;
+    font-weight: 800;
+    opacity: 0.35;
+    line-height: 1;
+  }
+  .phase-header-text h2 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: white;
+    margin-bottom: 4px;
+  }
+  .phase-header-text p {
+    font-size: 0.9rem;
+    opacity: 0.8;
+  }
+
+  /* ── Section headings ─────────────────────────────────────────────────────── */
+  h3 {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: #1a2233;
+    margin: 32px 0 12px 0;
+    padding-left: 12px;
+    border-left: 4px solid #1a56db;
+  }
+  h4 {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #2d3748;
+    margin: 20px 0 8px 0;
+  }
+
+  /* ── Cards ────────────────────────────────────────────────────────────────── */
+  .card {
+    background: white;
+    border: 1px solid #dce3ef;
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 20px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+  }
+
+  /* ── Step boxes ───────────────────────────────────────────────────────────── */
+  .step {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    background: white;
+    border: 1px solid #dce3ef;
+    border-radius: 12px;
+    padding: 20px 24px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.04);
+  }
+  .step-num {
+    background: #1a56db;
+    color: white;
+    font-weight: 700;
+    font-size: 0.85rem;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .step-content { flex: 1; }
+  .step-content strong { display: block; font-size: 0.95rem; margin-bottom: 4px; }
+  .step-content p, .step-content ul { font-size: 0.875rem; color: #4a5568; }
+  .step-content ul { padding-left: 18px; margin-top: 4px; }
+  .step-content ul li { margin: 3px 0; }
+
+  /* ── Callout boxes ────────────────────────────────────────────────────────── */
+  .callout {
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin: 16px 0;
+    font-size: 0.875rem;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .callout-icon { font-size: 1.1rem; flex-shrink: 0; margin-top: 1px; }
+  .callout.info    { background: #ebf5fb; border-left: 4px solid #2196f3; }
+  .callout.warning { background: #fef9e7; border-left: 4px solid #f39c12; }
+  .callout.danger  { background: #fdf3f3; border-left: 4px solid #e74c3c; }
+  .callout.success { background: #eafaf1; border-left: 4px solid #27ae60; }
+  .callout strong { display: block; margin-bottom: 2px; }
+
+  /* ── Code blocks ──────────────────────────────────────────────────────────── */
+  pre {
+    background: #0d1b2a;
+    color: #e8f0fe;
+    border-radius: 10px;
+    padding: 18px 22px;
+    overflow-x: auto;
+    font-size: 0.82rem;
+    line-height: 1.7;
+    margin: 12px 0 18px 0;
+    tab-size: 2;
+  }
+  code { font-family: 'Consolas', 'Courier New', monospace; }
+  pre code { color: inherit; background: none; }
+  .cmd-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #8899aa;
+    margin-bottom: 4px;
+    display: block;
+  }
+  .hl-comment  { color: #6a9fb5; }
+  .hl-keyword  { color: #cc99cd; }
+  .hl-string   { color: #7ec699; }
+  .hl-value    { color: #f8c555; }
+  .hl-flag     { color: #67cdbe; }
+
+  /* ── Tables ───────────────────────────────────────────────────────────────── */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0 20px 0;
+    font-size: 0.86rem;
+    background: white;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+  }
+  th {
+    background: #1a3a5c;
+    color: white;
+    padding: 11px 16px;
+    text-align: left;
+    font-weight: 600;
+    font-size: 0.8rem;
+    letter-spacing: 0.3px;
+  }
+  td { padding: 10px 16px; border-bottom: 1px solid #edf0f7; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #f7f9fc; }
+  td code {
+    background: #eef2f8;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    color: #1a56db;
+  }
+  .required { color: #e74c3c; font-weight: 700; font-size: 0.75rem; }
+  .optional { color: #27ae60; font-weight: 700; font-size: 0.75rem; }
+
+  /* ── Pipeline diagram ─────────────────────────────────────────────────────── */
+  .pipeline {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0;
+    margin: 16px 0;
+  }
+  .pipe-job {
+    background: white;
+    border: 2px solid #dce3ef;
+    border-radius: 10px;
+    padding: 10px 16px;
+    text-align: center;
+    min-width: 110px;
+  }
+  .pipe-job .job-name { font-size: 0.78rem; font-weight: 700; color: #1a2233; }
+  .pipe-job .job-desc { font-size: 0.68rem; color: #718096; margin-top: 2px; }
+  .pipe-job.phase1-job { border-color: #2563a8; }
+  .pipe-job.phase2-job { border-color: #1d7a4a; }
+  .pipe-job.phase3-job { border-color: #8b2fc9; }
+  .pipe-arrow {
+    font-size: 1.2rem;
+    color: #a0aec0;
+    padding: 0 4px;
+    flex-shrink: 0;
+  }
+
+  /* ── Secrets table ────────────────────────────────────────────────────────── */
+  .secret-name { font-family: 'Consolas', monospace; font-size: 0.82rem; color: #1a56db; }
+
+  /* ── Checklist ────────────────────────────────────────────────────────────── */
+  .checklist { list-style: none; padding: 0; }
+  .checklist li {
+    padding: 8px 12px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    border-bottom: 1px solid #edf0f7;
+    font-size: 0.875rem;
+  }
+  .checklist li:last-child { border-bottom: none; }
+  .check-box {
+    width: 18px;
+    height: 18px;
+    border: 2px solid #cbd5e0;
+    border-radius: 4px;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  /* ── Footer ───────────────────────────────────────────────────────────────── */
+  .footer {
+    text-align: center;
+    padding: 40px 20px;
+    color: #718096;
+    font-size: 0.8rem;
+    border-top: 1px solid #dce3ef;
+    margin-top: 60px;
+  }
+
+  p { margin-bottom: 10px; }
+  ul, ol { padding-left: 22px; margin-bottom: 10px; }
+  li { margin: 4px 0; font-size: 0.875rem; }
+</style>
+</head>
+<body>
+
+<button class="print-btn no-print" onclick="window.print()">Print / Save as PDF</button>
+
+<!-- ══════════════════════════════════════════════════════════════════════════ -->
+<!--  COVER PAGE                                                               -->
+<!-- ══════════════════════════════════════════════════════════════════════════ -->
+<div class="cover">
+  <div class="cover-logo">&#127909;</div>
+  <h1>GenAI Video Platform</h1>
+  <div class="subtitle">3-Phase GCP Deployment Guide</div>
+
+  <div class="cover-badges">
+    <span class="badge">GCP / GKE</span>
+    <span class="badge">Terraform 1.7</span>
+    <span class="badge">GitHub Actions</span>
+    <span class="badge">NVIDIA A100</span>
+    <span class="badge">Workload Identity Federation</span>
+  </div>
+
+  <div class="cover-phases">
+    <div class="cover-phase">
+      <div class="phase-num">01</div>
+      <div class="phase-title">Manual Prerequisites</div>
+      <div class="phase-desc">Tool installation, GCP bootstrap, GitHub secrets setup</div>
+    </div>
+    <div class="cover-phase">
+      <div class="phase-num">02</div>
+      <div class="phase-title">Infrastructure CI/CD</div>
+      <div class="phase-desc">Terraform apply, GKE config, Helm charts, Secret Manager</div>
+    </div>
+    <div class="cover-phase">
+      <div class="phase-num">03</div>
+      <div class="phase-title">Application CI/CD</div>
+      <div class="phase-desc">Build, test, migrate, deploy, smoke test, rollback</div>
+    </div>
+  </div>
+
+  <div class="cover-meta">
+    GenAI Video Platform &nbsp;|&nbsp; GCP Region: us-central1 &nbsp;|&nbsp; Cluster: genai-video-prod-gke
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════════════ -->
+<!--  CONTENT                                                                  -->
+<!-- ══════════════════════════════════════════════════════════════════════════ -->
+<div class="content">
+
+  <!-- Table of Contents -->
+  <div class="toc">
+    <h2>Table of Contents</h2>
+    <ol>
+      <li><a href="#phase1">Phase 1 — Manual Prerequisites</a>
+        <ol class="toc-sub">
+          <li><a href="#p1-tools">1.1 Install Required Tools</a></li>
+          <li><a href="#p1-bootstrap-linux">1.2 Run Bootstrap Script (Linux / macOS / WSL)</a></li>
+          <li><a href="#p1-bootstrap-windows">1.3 Run Bootstrap Script (Windows PowerShell)</a></li>
+          <li><a href="#p1-terraform-first">1.4 First Terraform Apply (Bootstrap WIF)</a></li>
+          <li><a href="#p1-github-secrets">1.5 Configure GitHub Repository Secrets</a></li>
+          <li><a href="#p1-github-envs">1.6 Create GitHub Environments</a></li>
+          <li><a href="#p1-edit-repo">1.7 Update github_repo in main.tf</a></li>
+        </ol>
+      </li>
+      <li><a href="#phase2">Phase 2 — Infrastructure CI/CD (GitHub Actions)</a>
+        <ol class="toc-sub">
+          <li><a href="#p2-overview">2.1 Workflow Overview</a></li>
+          <li><a href="#p2-trigger">2.2 When It Triggers</a></li>
+          <li><a href="#p2-jobs">2.3 Job Reference</a></li>
+          <li><a href="#p2-first-run">2.4 First Run Procedure</a></li>
+        </ol>
+      </li>
+      <li><a href="#phase3">Phase 3 — Application CI/CD (GitHub Actions)</a>
+        <ol class="toc-sub">
+          <li><a href="#p3-overview">3.1 Workflow Overview</a></li>
+          <li><a href="#p3-trigger">3.2 When It Triggers</a></li>
+          <li><a href="#p3-jobs">3.3 Job Reference</a></li>
+          <li><a href="#p3-rollback">3.4 Rollback Behaviour</a></li>
+        </ol>
+      </li>
+      <li><a href="#secrets-ref">Appendix A — GitHub Secrets Reference</a></li>
+      <li><a href="#checklist">Appendix B — Pre-Launch Checklist</a></li>
+    </ol>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <!--  PHASE 1                                                                -->
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <div id="phase1" class="phase-header phase1">
+    <div class="phase-num-big">01</div>
+    <div class="phase-header-text">
+      <h2>Manual Prerequisites</h2>
+      <p>Everything that must be done once by a human operator from their local machine before any automation can run</p>
+    </div>
+  </div>
+
+  <div class="callout warning">
+    <span class="callout-icon">&#9888;</span>
+    <div><strong>One-time setup</strong> Phase 1 is performed once per project. After completing it, all subsequent infrastructure changes are managed by Phase 2 CI/CD and all application deployments by Phase 3 CI/CD.</div>
+  </div>
+
+  <!-- 1.1 Tools -->
+  <h3 id="p1-tools">1.1 Install Required Tools</h3>
+
+  <table>
+    <thead><tr><th>Tool</th><th>Min Version</th><th>Windows</th><th>Linux / macOS</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>Google Cloud SDK</strong></td>
+        <td>450+</td>
+        <td><code>winget install Google.CloudSDK</code></td>
+        <td><code>curl https://sdk.cloud.google.com | bash</code></td>
+      </tr>
+      <tr>
+        <td><strong>Terraform</strong></td>
+        <td>1.7+</td>
+        <td><code>winget install Hashicorp.Terraform</code></td>
+        <td><code>brew install terraform</code> / tfenv</td>
+      </tr>
+      <tr>
+        <td><strong>kubectl</strong></td>
+        <td>1.29+</td>
+        <td><code>gcloud components install kubectl</code></td>
+        <td><code>gcloud components install kubectl</code></td>
+      </tr>
+      <tr>
+        <td><strong>Helm</strong></td>
+        <td>3.14+</td>
+        <td><code>winget install Helm.Helm</code></td>
+        <td><code>brew install helm</code></td>
+      </tr>
+      <tr>
+        <td><strong>Git</strong></td>
+        <td>2.40+</td>
+        <td><code>winget install Git.Git</code></td>
+        <td><code>brew install git</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout info">
+    <span class="callout-icon">&#8505;</span>
+    <div>After installing Google Cloud SDK on Windows, restart PowerShell so <code>gcloud</code> and <code>gsutil</code> are on the PATH. Verify with <code>gcloud version</code>.</div>
+  </div>
+
+  <!-- 1.2 Linux bootstrap -->
+  <h3 id="p1-bootstrap-linux">1.2 Run Bootstrap Script — Linux / macOS / WSL</h3>
+
+  <p>The bootstrap script creates the GCP project, links billing, enables all required APIs, creates the Terraform state bucket, and sets up Artifact Registry. It is idempotent — safe to re-run.</p>
+
+  <span class="cmd-label">bash / zsh / WSL</span>
+  <pre><code><span class="hl-comment"># Set required variables</span>
+<span class="hl-keyword">export</span> PROJECT_ID=<span class="hl-string">"genai-video-prod"</span>
+<span class="hl-keyword">export</span> BILLING_ACCOUNT=<span class="hl-string">"XXXXXX-XXXXXX-XXXXXX"</span>   <span class="hl-comment"># gcloud billing accounts list</span>
+
+<span class="hl-comment"># Clone the repo (if not already done)</span>
+git clone https://github.com/your-org/genai-video-platform.git
+<span class="hl-keyword">cd</span> genai-video-platform
+
+<span class="hl-comment"># Run the bootstrap</span>
+bash scripts/bootstrap_gcp.sh</code></pre>
+
+  <div class="callout success">
+    <span class="callout-icon">&#10004;</span>
+    <div><strong>Expected output</strong> The script prints <code>Bootstrap complete</code> at the end with a 5-step next-steps summary. All <code>✔</code> checks must pass before continuing.</div>
+  </div>
+
+  <!-- 1.3 Windows bootstrap -->
+  <h3 id="p1-bootstrap-windows">1.3 Run Bootstrap Script — Windows PowerShell</h3>
+
+  <span class="cmd-label">PowerShell (Run as Administrator)</span>
+  <pre><code><span class="hl-comment"># Allow script execution (one time)</span>
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+
+<span class="hl-comment"># Set required variables</span>
+<span class="hl-value">$env:PROJECT_ID</span>      = <span class="hl-string">"genai-video-prod"</span>
+<span class="hl-value">$env:BILLING_ACCOUNT</span> = <span class="hl-string">"XXXXXX-XXXXXX-XXXXXX"</span>   <span class="hl-comment"># gcloud billing accounts list</span>
+
+<span class="hl-comment"># Clone the repo (if not already done)</span>
+git clone https://github.com/your-org/genai-video-platform.git
+<span class="hl-keyword">cd</span> genai-video-platform
+
+<span class="hl-comment"># Run the bootstrap</span>
+.\scripts\bootstrap_gcp.ps1</code></pre>
+
+  <div class="callout warning">
+    <span class="callout-icon">&#9888;</span>
+    <div><strong>PowerShell variable scope</strong> Always use <code>$env:PROJECT_ID</code> (environment variable) rather than <code>$PROJECT_ID</code> (session variable) when passing values to gcloud commands, or explicitly set both: <code>$PROJECT_ID = $env:PROJECT_ID</code>.</div>
+  </div>
+
+  <!-- 1.4 First Terraform -->
+  <h3 id="p1-terraform-first">1.4 First Terraform Apply — Bootstrap WIF</h3>
+
+  <p>The first <code>terraform apply</code> must be run manually from your local machine because the GitHub Actions Workload Identity Federation (WIF) credentials do not exist yet — Terraform creates them. This is the only time you run Terraform locally.</p>
+
+  <div class="step">
+    <div class="step-num">1</div>
+    <div class="step-content">
+      <strong>Edit <code>infrastructure/terraform/main.tf</code> — set your GitHub repo</strong>
+      <p>Open the file and update line 65 to your actual GitHub <code>org/repo</code>:</p>
+    </div>
+  </div>
+
+  <pre><code><span class="hl-comment"># infrastructure/terraform/main.tf  line 65</span>
+variable <span class="hl-string">"github_repo"</span> {
+  ...
+  <span class="hl-comment"># Change this to your actual repo:</span>
+  default = <span class="hl-string">"your-org/genai-video-platform"</span>
+}</code></pre>
+
+  <div class="step">
+    <div class="step-num">2</div>
+    <div class="step-content">
+      <strong>Run Terraform init and apply</strong>
+    </div>
+  </div>
+
+  <span class="cmd-label">Linux / macOS / WSL</span>
+  <pre><code><span class="hl-keyword">cd</span> infrastructure/terraform
+
+terraform init \
+  <span class="hl-flag">-backend-config</span>=<span class="hl-string">"bucket=${PROJECT_ID}-tf-state"</span> \
+  <span class="hl-flag">-backend-config</span>=<span class="hl-string">"prefix=terraform/state"</span>
+
+terraform plan \
+  <span class="hl-flag">-var</span>=<span class="hl-string">"project_id=${PROJECT_ID}"</span> \
+  <span class="hl-flag">-var</span>=<span class="hl-string">"github_repo=your-org/genai-video-platform"</span> \
+  <span class="hl-flag">-out</span>=tfplan
+
+terraform apply tfplan</code></pre>
+
+  <span class="cmd-label">Windows PowerShell</span>
+  <pre><code><span class="hl-keyword">cd</span> infrastructure\terraform
+
+terraform init `
+  <span class="hl-flag">-backend-config</span>=<span class="hl-string">"bucket=$($env:PROJECT_ID)-tf-state"</span> `
+  <span class="hl-flag">-backend-config</span>=<span class="hl-string">"prefix=terraform/state"</span>
+
+terraform plan `
+  <span class="hl-flag">-var</span>=<span class="hl-string">"project_id=$($env:PROJECT_ID)"</span> `
+  <span class="hl-flag">-var</span>=<span class="hl-string">"github_repo=your-org/genai-video-platform"</span> `
+  <span class="hl-flag">-out</span>=tfplan
+
+terraform apply tfplan</code></pre>
+
+  <div class="step">
+    <div class="step-num">3</div>
+    <div class="step-content">
+      <strong>Capture WIF outputs — you need these for GitHub secrets</strong>
+    </div>
+  </div>
+
+  <pre><code>terraform output wif_provider_name    <span class="hl-comment"># → WIF_PROVIDER secret</span>
+terraform output sa_terraform_email   <span class="hl-comment"># → WIF_SERVICE_ACCOUNT secret</span></code></pre>
+
+  <!-- 1.5 GitHub secrets -->
+  <h3 id="p1-github-secrets">1.5 Configure GitHub Repository Secrets</h3>
+
+  <p>Go to <strong>GitHub → Your Repo → Settings → Secrets and variables → Actions → New repository secret</strong>.</p>
+
+  <table>
+    <thead><tr><th>Secret Name</th><th>Value</th><th></th></tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="secret-name">GCP_PROJECT_ID</span></td>
+        <td>Your GCP project ID, e.g. <code>genai-video-prod</code></td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+      <tr>
+        <td><span class="secret-name">TF_STATE_BUCKET</span></td>
+        <td><code>&lt;PROJECT_ID&gt;-tf-state</code></td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+      <tr>
+        <td><span class="secret-name">WIF_PROVIDER</span></td>
+        <td>Output of <code>terraform output wif_provider_name</code></td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+      <tr>
+        <td><span class="secret-name">WIF_SERVICE_ACCOUNT</span></td>
+        <td>Output of <code>terraform output sa_terraform_email</code></td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+      <tr>
+        <td><span class="secret-name">JWT_SECRET_KEY</span></td>
+        <td><code>openssl rand -hex 32</code> (64 hex chars)</td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+      <tr>
+        <td><span class="secret-name">WANDB_API_KEY</span></td>
+        <td>API key from wandb.ai → Settings</td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+      <tr>
+        <td><span class="secret-name">GRAFANA_ADMIN_PASSWORD</span></td>
+        <td>Strong password for Grafana admin UI</td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+      <tr>
+        <td><span class="secret-name">PROD_API_KEY</span></td>
+        <td>API key used by post-deploy eval script</td>
+        <td><span class="required">REQUIRED</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout danger">
+    <span class="callout-icon">&#128274;</span>
+    <div><strong>Never commit secrets to the repo.</strong> All values above must be stored as GitHub Encrypted Secrets only — never in <code>.env</code>, <code>main.tf</code>, or any file in version control.</div>
+  </div>
+
+  <!-- 1.6 GitHub environments -->
+  <h3 id="p1-github-envs">1.6 Create GitHub Environments</h3>
+
+  <p>Go to <strong>GitHub → Your Repo → Settings → Environments → New environment</strong>. Create two environments:</p>
+
+  <table>
+    <thead><tr><th>Environment Name</th><th>Purpose</th><th>Recommended Protection</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>infrastructure</code></td>
+        <td>Gates <code>terraform apply</code> in Phase 2</td>
+        <td>Required reviewers (1 senior engineer)</td>
+      </tr>
+      <tr>
+        <td><code>production</code></td>
+        <td>Gates application deploy in Phase 3</td>
+        <td>Required reviewers + wait timer (5 min)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- 1.7 Edit repo -->
+  <h3 id="p1-edit-repo">1.7 Update github_repo in main.tf</h3>
+
+  <p>If not already done in step 1.4, update <code>infrastructure/terraform/main.tf</code> line 65 to your actual GitHub repository. This controls which repository is allowed to authenticate via WIF.</p>
+
+  <div class="callout warning">
+    <span class="callout-icon">&#9888;</span>
+    <div><strong>Validation guard in place.</strong> Terraform will refuse to plan with the placeholder value <code>your-org/genai-video-platform</code>. You will see: <em>github_repo must be set to your actual GitHub org/repo</em>.</div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <!--  PHASE 2                                                                -->
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <div class="page-break"></div>
+  <div id="phase2" class="phase-header phase2">
+    <div class="phase-num-big">02</div>
+    <div class="phase-header-text">
+      <h2>Infrastructure CI/CD</h2>
+      <p>GitHub Actions workflow — <code>.github/workflows/infra.yml</code> — manages all GCP infrastructure via Terraform and configures the GKE cluster</p>
+    </div>
+  </div>
+
+  <!-- 2.1 Overview -->
+  <h3 id="p2-overview">2.1 Workflow Overview</h3>
+
+  <div class="pipeline">
+    <div class="pipe-job phase2-job"><div class="job-name">tf-validate</div><div class="job-desc">fmt + validate</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase2-job"><div class="job-name">tf-plan</div><div class="job-desc">plan + PR comment</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase2-job"><div class="job-name">tf-apply</div><div class="job-desc">apply (main only)</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase2-job"><div class="job-name">configure-gke</div><div class="job-desc">namespaces + RBAC</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase2-job"><div class="job-name">install-helm-charts</div><div class="job-desc">ESO KEDA DCGM Prom</div></div>
+  </div>
+  <div style="display:flex; align-items:center; gap:0; margin-top:8px;">
+    <div style="width:330px;"></div>
+    <div class="pipe-arrow" style="opacity:0">&#8594;</div>
+    <div class="pipe-job phase2-job" style="margin-left:4px;"><div class="job-name">populate-secrets</div><div class="job-desc">Secret Manager + ESO</div></div>
+    <div style="font-size:0.75rem; color:#718096; margin-left:12px;">(runs in parallel with configure-gke)</div>
+  </div>
+
+  <!-- 2.2 Triggers -->
+  <h3 id="p2-trigger">2.2 When It Triggers</h3>
+
+  <table>
+    <thead><tr><th>Event</th><th>Condition</th><th>Jobs that run</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Push to <code>main</code></td>
+        <td>Changes in <code>infrastructure/terraform/**</code> or <code>infrastructure/k8s/**</code></td>
+        <td>All jobs including <code>tf-apply</code></td>
+      </tr>
+      <tr>
+        <td>Pull Request to <code>main</code></td>
+        <td>Changes in terraform or k8s paths</td>
+        <td><code>tf-validate</code>, <code>tf-plan</code> only (plan posted as PR comment)</td>
+      </tr>
+      <tr>
+        <td>Manual dispatch</td>
+        <td><code>workflow_dispatch</code> with action=apply or action=plan</td>
+        <td>Selected jobs</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- 2.3 Jobs -->
+  <h3 id="p2-jobs">2.3 Job Reference</h3>
+
+  <div class="card">
+    <h4>tf-validate</h4>
+    <p>Runs <code>terraform fmt -check -recursive</code> then <code>terraform init -backend=false</code> and <code>terraform validate</code>. Catches syntax errors and provider schema violations without touching GCP. Runs on every PR.</p>
+  </div>
+
+  <div class="card">
+    <h4>tf-plan</h4>
+    <p>Authenticates via WIF, runs <code>terraform init</code> with the remote GCS backend, then <code>terraform plan -detailed-exitcode -out=tfplan</code>. The plan output is uploaded as a GitHub Actions artifact (5-day retention) and posted as a comment on PRs. On push to main the saved <code>tfplan</code> artifact is passed to <code>tf-apply</code>.</p>
+  </div>
+
+  <div class="card">
+    <h4>tf-apply</h4>
+    <p>Downloads the <code>tfplan</code> artifact and runs <code>terraform apply -auto-approve tfplan</code>. Gated by the <strong>infrastructure</strong> GitHub Environment — requires manual reviewer approval before running. Only executes on pushes to <code>main</code> or manual dispatch with <code>action=apply</code>.</p>
+    <div class="callout info" style="margin-top:12px;">
+      <span class="callout-icon">&#8505;</span>
+      <div>After apply, Terraform outputs <code>wif_provider_name</code>, <code>sa_api_email</code>, and <code>sa_worker_email</code> are captured as step outputs for use by downstream jobs.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4>configure-gke</h4>
+    <p>Runs after <code>tf-apply</code>. Creates Kubernetes namespaces (<code>genai-video</code>, <code>monitoring</code>), applies <code>security.yaml</code> (RBAC, PodSecurityPolicy, NetworkPolicy, BackendConfig, ManagedCertificate, Ingress), and configures Workload Identity bindings between K8s ServiceAccounts and GCP ServiceAccounts.</p>
+    <pre><code><span class="hl-comment"># SA emails are derived from PROJECT_ID — no additional secrets needed</span>
+SA_API=<span class="hl-string">"genai-api@${PROJECT}.iam.gserviceaccount.com"</span>
+SA_WORKER=<span class="hl-string">"genai-worker@${PROJECT}.iam.gserviceaccount.com"</span></code></pre>
+  </div>
+
+  <div class="card">
+    <h4>install-helm-charts</h4>
+    <p>Uses <code>helm upgrade --install</code> (idempotent) to install four platform components:</p>
+    <table>
+      <thead><tr><th>Chart</th><th>Namespace</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>external-secrets/external-secrets</code></td><td>external-secrets</td><td>Syncs GCP Secret Manager → K8s Secrets</td></tr>
+        <tr><td><code>kedacore/keda</code></td><td>keda</td><td>GPU worker autoscaling via Redis queue depth</td></tr>
+        <tr><td><code>gpu-helm-charts/dcgm-exporter</code></td><td>monitoring</td><td>Per-GPU Prometheus metrics from NVIDIA DCGM</td></tr>
+        <tr><td><code>prometheus-community/kube-prometheus-stack</code></td><td>monitoring</td><td>Prometheus (15d, 50Gi) + Grafana dashboards</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h4>populate-secrets</h4>
+    <p>Runs in parallel with <code>configure-gke</code> after <code>tf-apply</code>. Writes <code>jwt-secret-key</code>, <code>wandb-api-key</code>, and <code>grafana-admin-password</code> to GCP Secret Manager (creates or adds a new version if the secret already exists), then applies <code>external-secrets.yaml</code> which defines the <code>ClusterSecretStore</code> and <code>ExternalSecret</code> resources.</p>
+  </div>
+
+  <!-- 2.4 First run -->
+  <h3 id="p2-first-run">2.4 First Run Procedure</h3>
+
+  <div class="step">
+    <div class="step-num">1</div>
+    <div class="step-content">
+      <strong>Commit your <code>main.tf</code> change (github_repo) and push to main</strong>
+      <p>This triggers the infra workflow. The <code>tf-apply</code> job waits for a reviewer to approve in the <strong>infrastructure</strong> environment.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-num">2</div>
+    <div class="step-content">
+      <strong>Approve the deployment gate</strong>
+      <p>GitHub → Actions → infra.yml run → Review deployments → Approve and deploy</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-num">3</div>
+    <div class="step-content">
+      <strong>Monitor the run (~25–35 min for full GKE cluster creation)</strong>
+      <ul>
+        <li><code>tf-apply</code>: ~20–25 min (GKE cluster + SQL + Redis)</li>
+        <li><code>configure-gke</code> + <code>install-helm-charts</code>: ~8–12 min</li>
+        <li><code>populate-secrets</code>: ~1–2 min</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-num">4</div>
+    <div class="step-content">
+      <strong>Verify infrastructure is healthy</strong>
+      <pre style="margin-top:8px;"><code>gcloud container clusters get-credentials genai-video-prod-gke \
+  --region us-central1 --project YOUR_PROJECT_ID
+
+kubectl get nodes -n genai-video
+kubectl get pods  -n monitoring</code></pre>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <!--  PHASE 3                                                                -->
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <div class="page-break"></div>
+  <div id="phase3" class="phase-header phase3">
+    <div class="phase-num-big">03</div>
+    <div class="phase-header-text">
+      <h2>Application CI/CD</h2>
+      <p>GitHub Actions workflow — <code>.github/workflows/ci-cd.yml</code> — builds, tests, and deploys the application on every push to main</p>
+    </div>
+  </div>
+
+  <!-- 3.1 Overview -->
+  <h3 id="p3-overview">3.1 Workflow Overview</h3>
+
+  <div class="pipeline">
+    <div class="pipe-job phase3-job"><div class="job-name">lint</div><div class="job-desc">ruff + mypy</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase3-job"><div class="job-name">test-unit</div><div class="job-desc">pytest 80% cov</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase3-job"><div class="job-name">test-integration</div><div class="job-desc">live Redis</div></div>
+  </div>
+  <div style="margin-top:4px; margin-left:130px; color:#a0aec0; font-size:1.1rem;">&#8595;</div>
+  <div class="pipeline" style="margin-top:4px;">
+    <div class="pipe-job phase3-job"><div class="job-name">security</div><div class="job-desc">Trivy + Bandit</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase3-job"><div class="job-name">build</div><div class="job-desc">Docker → AR</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase3-job"><div class="job-name">db-migrate</div><div class="job-desc">Alembic job</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase3-job"><div class="job-name">deploy</div><div class="job-desc">kubectl apply</div></div>
+    <div class="pipe-arrow">&#8594;</div>
+    <div class="pipe-job phase3-job"><div class="job-name">post-deploy-eval</div><div class="job-desc">model quality</div></div>
+  </div>
+
+  <div class="callout info" style="margin-top:16px;">
+    <span class="callout-icon">&#8505;</span>
+    <div><strong>Path filtering</strong> This workflow ignores changes to <code>infrastructure/terraform/**</code> and <code>infrastructure/k8s/**</code> — those are handled exclusively by the infra workflow. Terraform changes will never accidentally trigger an application deployment.</div>
+  </div>
+
+  <!-- 3.2 Triggers -->
+  <h3 id="p3-trigger">3.2 When It Triggers</h3>
+
+  <table>
+    <thead><tr><th>Event</th><th>Condition</th><th>Jobs that run</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Push to <code>main</code></td>
+        <td>App code changes (ignores terraform/k8s paths)</td>
+        <td>All jobs including <code>build</code>, <code>db-migrate</code>, <code>deploy</code></td>
+      </tr>
+      <tr>
+        <td>Push to <code>develop</code></td>
+        <td>Any app code change</td>
+        <td><code>lint</code>, <code>test-unit</code>, <code>test-integration</code>, <code>security</code> only</td>
+      </tr>
+      <tr>
+        <td>Pull Request to <code>main</code></td>
+        <td>Any app code change</td>
+        <td><code>lint</code>, <code>test-unit</code>, <code>test-integration</code>, <code>security</code> only</td>
+      </tr>
+      <tr>
+        <td>Release published</td>
+        <td>Any release event</td>
+        <td>Full pipeline</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- 3.3 Jobs -->
+  <h3 id="p3-jobs">3.3 Job Reference</h3>
+
+  <div class="card">
+    <h4>lint</h4>
+    <p>Runs <strong>Ruff</strong> for PEP 8 / import / style lint (<code>ruff check . --output-format=github</code>), <strong>Ruff format check</strong> (<code>ruff format --check .</code>), and <strong>MyPy strict</strong> type checking on <code>core/</code> and <code>api/</code>. Any failure blocks all downstream jobs.</p>
+  </div>
+
+  <div class="card">
+    <h4>test-unit</h4>
+    <p>Runs <code>pytest tests/unit/ tests/test_all.py</code> with coverage collection on <code>core/</code>, <code>api/</code>, and <code>pipelines/evaluation</code>. Requires <strong>80% coverage</strong> (<code>--cov-fail-under=80</code>). Coverage XML is uploaded to Codecov.</p>
+    <p style="margin-top:8px; font-size:0.8rem; color:#718096;">Test env vars injected: <code>JWT_SECRET_KEY</code>, <code>DATABASE_URL</code> (test), <code>REDIS_URL</code>, <code>CELERY_BROKER_URL</code>, <code>CELERY_RESULT_BACKEND</code>.</p>
+  </div>
+
+  <div class="card">
+    <h4>test-integration</h4>
+    <p>Spins up a <strong>Redis 7-alpine</strong> service container and runs <code>pytest tests/integration/</code> with a 60-second per-test timeout. Tests exercise real Redis connections.</p>
+  </div>
+
+  <div class="card">
+    <h4>security</h4>
+    <p>Runs two scanners in parallel with <code>lint</code>:</p>
+    <ul>
+      <li><strong>Trivy</strong> — filesystem scan for CRITICAL and HIGH CVEs. Fails the build if unfixed vulnerabilities exist.</li>
+      <li><strong>Bandit</strong> — Python SAST over <code>core/</code>, <code>api/</code>, <code>services/</code>, <code>pipelines/</code>. Skips B101 (assert) and B601 (shell injection false positives). Report saved to <code>bandit-report.json</code>.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h4>build</h4>
+    <p>Authenticates via WIF, configures Docker for <code>us-central1-docker.pkg.dev</code>, then builds and pushes two images using <code>docker/build-push-action</code> with GitHub Actions cache:</p>
+    <table>
+      <thead><tr><th>Image</th><th>Dockerfile</th><th>Tags pushed</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><code>genai-api</code></td>
+          <td><code>infrastructure/docker/Dockerfile.api</code></td>
+          <td><code>:&lt;git-sha&gt;</code> and <code>:latest</code></td>
+        </tr>
+        <tr>
+          <td><code>genai-worker</code></td>
+          <td><code>infrastructure/docker/Dockerfile.worker</code></td>
+          <td><code>:&lt;git-sha&gt;</code> and <code>:latest</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="margin-top:8px; font-size:0.8rem; color:#718096;">Registry: <code>us-central1-docker.pkg.dev/&lt;PROJECT_ID&gt;/genai-video/</code></p>
+  </div>
+
+  <div class="card">
+    <h4>db-migrate</h4>
+    <p>Runs the Alembic database migration as a Kubernetes <strong>Job</strong> in the <code>genai-video</code> namespace:</p>
+    <ol style="margin-top:8px;">
+      <li>Substitutes <code>IMAGE_TAG</code> and <code>PROJECT_ID</code> in <code>infrastructure/k8s/migration-job.yaml</code></li>
+      <li>Applies the Job with <code>kubectl apply</code></li>
+      <li>Waits up to 5 minutes for <code>condition=complete</code></li>
+      <li>Deletes the completed Job (cleanup)</li>
+    </ol>
+    <div class="callout danger" style="margin-top:12px;">
+      <span class="callout-icon">&#128274;</span>
+      <div>If the migration Job fails, the pipeline stops here. The <code>deploy</code> job never runs, preventing a version mismatch between application code and database schema.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4>deploy</h4>
+    <p>Gated by the <strong>production</strong> GitHub Environment. Substitutes <code>IMAGE_TAG</code> and <code>PROJECT_ID</code> placeholders in <code>infrastructure/k8s/deployments.yaml</code>, applies with <code>kubectl apply</code>, then waits for both rollouts:</p>
+    <pre><code>kubectl rollout status deployment/genai-api        -n genai-video --timeout=300s
+kubectl rollout status deployment/genai-gpu-worker  -n genai-video --timeout=300s</code></pre>
+    <p>After successful rollout, performs a <strong>smoke test</strong> against <code>/health/live</code> — expects HTTP 200.</p>
+  </div>
+
+  <div class="card">
+    <h4>post-deploy-eval</h4>
+    <p>Runs <code>scripts/post_deploy_eval.py</code> in <code>text_to_video</code> mode with 3 sample generations against the production API. Verifies model quality has not regressed after the deployment. Uses <code>PROD_API_KEY</code> secret.</p>
+  </div>
+
+  <!-- 3.4 Rollback -->
+  <h3 id="p3-rollback">3.4 Rollback Behaviour</h3>
+
+  <div class="callout warning">
+    <span class="callout-icon">&#9888;</span>
+    <div><strong>Automatic rollback on deploy failure.</strong> If any step in the <code>deploy</code> job fails (rollout timeout, smoke test 4xx/5xx), the <code>Rollback on failure</code> step runs automatically and issues <code>kubectl rollout undo</code> for both deployments, returning to the previous ReplicaSet.</div>
+  </div>
+
+  <pre><code><span class="hl-comment"># Triggered automatically if deploy job fails</span>
+kubectl rollout undo deployment/genai-api       -n genai-video
+kubectl rollout undo deployment/genai-gpu-worker -n genai-video</code></pre>
+
+  <p>Database migrations are <strong>not</strong> automatically rolled back — Alembic downgrade must be run manually if a schema change needs to be reverted.</p>
+
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <!--  APPENDIX A                                                             -->
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <div class="page-break"></div>
+  <h3 id="secrets-ref" style="border-left-color:#e67e22;">Appendix A — GitHub Secrets Reference</h3>
+
+  <p>All secrets are set at <strong>Repository level</strong> (Settings → Secrets and variables → Actions). None are environment-scoped.</p>
+
+  <table>
+    <thead><tr><th>Secret</th><th>Used By</th><th>How to Obtain</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>GCP_PROJECT_ID</code></td>
+        <td>Both workflows</td>
+        <td>Your GCP project ID string, e.g. <code>genai-video-prod</code></td>
+      </tr>
+      <tr>
+        <td><code>TF_STATE_BUCKET</code></td>
+        <td>infra.yml</td>
+        <td><code>&lt;PROJECT_ID&gt;-tf-state</code> — created by bootstrap script</td>
+      </tr>
+      <tr>
+        <td><code>WIF_PROVIDER</code></td>
+        <td>Both workflows</td>
+        <td><code>terraform output wif_provider_name</code> after first local apply</td>
+      </tr>
+      <tr>
+        <td><code>WIF_SERVICE_ACCOUNT</code></td>
+        <td>Both workflows</td>
+        <td><code>terraform output sa_terraform_email</code> after first local apply</td>
+      </tr>
+      <tr>
+        <td><code>JWT_SECRET_KEY</code></td>
+        <td>infra.yml (Secret Manager)</td>
+        <td>Generate: <code>openssl rand -hex 32</code> (Linux/macOS) or <code>[System.Web.Security.Membership]::GeneratePassword(64,10)</code> (PowerShell)</td>
+      </tr>
+      <tr>
+        <td><code>WANDB_API_KEY</code></td>
+        <td>infra.yml (Secret Manager)</td>
+        <td>wandb.ai → User Settings → API keys</td>
+      </tr>
+      <tr>
+        <td><code>GRAFANA_ADMIN_PASSWORD</code></td>
+        <td>infra.yml</td>
+        <td>Choose a strong password; used to log into Grafana UI</td>
+      </tr>
+      <tr>
+        <td><code>PROD_API_KEY</code></td>
+        <td>ci-cd.yml (post-deploy-eval)</td>
+        <td>API key issued by your platform for post-deploy quality checks</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <!--  APPENDIX B                                                             -->
+  <!-- ════════════════════════════════════════════════════════════════════════ -->
+  <h3 id="checklist" style="border-left-color:#27ae60;">Appendix B — Pre-Launch Checklist</h3>
+
+  <div class="card">
+    <h4>Phase 1 Complete</h4>
+    <ul class="checklist">
+      <li><span class="check-box"></span> gcloud SDK, Terraform, kubectl, Helm installed and on PATH</li>
+      <li><span class="check-box"></span> <code>bootstrap_gcp.sh</code> / <code>bootstrap_gcp.ps1</code> completed with all ✔ checks</li>
+      <li><span class="check-box"></span> <code>main.tf</code> line 65 updated to real <code>org/repo</code></li>
+      <li><span class="check-box"></span> Local <code>terraform apply</code> succeeded — WIF pool and provider created</li>
+      <li><span class="check-box"></span> All 8 GitHub Secrets set (GCP_PROJECT_ID, TF_STATE_BUCKET, WIF_PROVIDER, WIF_SERVICE_ACCOUNT, JWT_SECRET_KEY, WANDB_API_KEY, GRAFANA_ADMIN_PASSWORD, PROD_API_KEY)</li>
+      <li><span class="check-box"></span> GitHub Environments <code>infrastructure</code> and <code>production</code> created with required reviewers</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h4>Phase 2 Complete</h4>
+    <ul class="checklist">
+      <li><span class="check-box"></span> infra.yml run succeeded on push to main</li>
+      <li><span class="check-box"></span> GKE cluster <code>genai-video-prod-gke</code> visible in GCP Console</li>
+      <li><span class="check-box"></span> <code>kubectl get nodes</code> shows cpu-pool and GPU nodes in Ready state</li>
+      <li><span class="check-box"></span> <code>kubectl get pods -n monitoring</code> shows Prometheus and Grafana running</li>
+      <li><span class="check-box"></span> <code>kubectl get pods -n external-secrets</code> shows ESO running</li>
+      <li><span class="check-box"></span> <code>kubectl get pods -n keda</code> shows KEDA operator running</li>
+      <li><span class="check-box"></span> GCP Secret Manager has <code>jwt-secret-key</code>, <code>wandb-api-key</code>, <code>grafana-admin-password</code></li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h4>Phase 3 Complete</h4>
+    <ul class="checklist">
+      <li><span class="check-box"></span> ci-cd.yml run succeeded on push to main</li>
+      <li><span class="check-box"></span> <code>genai-api</code> and <code>genai-worker</code> images visible in Artifact Registry</li>
+      <li><span class="check-box"></span> DB migration Job completed successfully</li>
+      <li><span class="check-box"></span> <code>kubectl get pods -n genai-video</code> shows API and worker pods Running</li>
+      <li><span class="check-box"></span> <code>curl https://api.genai-video.example.com/health/live</code> returns HTTP 200</li>
+      <li><span class="check-box"></span> Post-deploy eval passed (3/3 model quality samples)</li>
+      <li><span class="check-box"></span> Grafana dashboard accessible, GPU metrics visible</li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    GenAI Video Platform &nbsp;&bull;&nbsp; 3-Phase GCP Deployment Guide &nbsp;&bull;&nbsp;
+    GKE: genai-video-prod-gke &nbsp;&bull;&nbsp; Region: us-central1 &nbsp;&bull;&nbsp;
+    Terraform 1.7 &nbsp;&bull;&nbsp; GitHub Actions
+  </div>
+
+</div>
+</body>
+</html>

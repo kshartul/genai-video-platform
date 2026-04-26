@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>GenAI Video Platform — GCP Deployment Guide v2</title>
+<style>
+  /* ── Reset & Base ─────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 10pt;
+    color: #1a1a2e;
+    background: #fff;
+    line-height: 1.55;
+  }
+
+  /* ── Print layout ─────────────────────────────────────────── */
+  @media print {
+    body { font-size: 9pt; }
+    .no-print { display: none; }
+    .page-break { page-break-before: always; }
+    pre, code { font-size: 7.5pt !important; }
+    h1, h2, h3 { page-break-after: avoid; }
+    table { page-break-inside: avoid; }
+    .cover { height: 100vh; page-break-after: always; }
+  }
+
+  /* ── Cover page ───────────────────────────────────────────── */
+  .cover {
+    background: linear-gradient(160deg, #0d1b4b 0%, #1a3a8f 55%, #2d5be3 100%);
+    color: #fff;
+    padding: 60px 60px 40px;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+  }
+  .cover::before {
+    content: '';
+    position: absolute;
+    top: -80px; right: -80px;
+    width: 320px; height: 320px;
+    background: rgba(100,160,255,0.18);
+    border-radius: 50%;
+  }
+  .cover::after {
+    content: '';
+    position: absolute;
+    bottom: -60px; right: 80px;
+    width: 200px; height: 200px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 50%;
+  }
+  .cover-logo {
+    font-size: 11pt;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: rgba(255,255,255,0.6);
+    font-weight: 300;
+  }
+  .cover h1 {
+    font-size: 38pt;
+    font-weight: 800;
+    line-height: 1.1;
+    margin-top: 120px;
+    letter-spacing: -1px;
+  }
+  .cover h1 span { color: #7eb8ff; }
+  .cover-subtitle {
+    font-size: 14pt;
+    color: rgba(255,255,255,0.75);
+    margin-top: 14px;
+    font-weight: 300;
+  }
+  .cover-desc {
+    margin-top: 30px;
+    max-width: 600px;
+    font-size: 11pt;
+    color: rgba(255,255,255,0.8);
+    line-height: 1.7;
+  }
+  .cover-meta {
+    margin-top: 60px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 40px;
+    font-size: 9pt;
+    color: rgba(255,255,255,0.55);
+  }
+  .cover-meta strong { color: rgba(255,255,255,0.85); }
+  .cover-badges {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 40px;
+    padding-top: 24px;
+    border-top: 1px solid rgba(255,255,255,0.15);
+  }
+  .badge {
+    padding: 5px 14px;
+    border-radius: 4px;
+    font-size: 8.5pt;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+  .badge-blue   { background: #1a56db; color: #fff; }
+  .badge-green  { background: #0e9f6e; color: #fff; }
+  .badge-orange { background: #d97706; color: #fff; }
+  .badge-yellow { background: #f59e0b; color: #fff; }
+  .badge-purple { background: #7c3aed; color: #fff; }
+  .badge-red    { background: #dc2626; color: #fff; }
+
+  /* ── Page body ────────────────────────────────────────────── */
+  .content { max-width: 900px; margin: 0 auto; padding: 40px 50px 60px; }
+
+  /* ── TOC ──────────────────────────────────────────────────── */
+  .toc {
+    background: #f8faff;
+    border: 1px solid #dce8ff;
+    border-radius: 8px;
+    padding: 28px 32px;
+    margin-bottom: 40px;
+  }
+  .toc h2 {
+    font-size: 14pt;
+    color: #0d1b4b;
+    margin-bottom: 16px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid #2d5be3;
+  }
+  .toc ol { counter-reset: toc-counter; list-style: none; }
+  .toc > ol > li {
+    counter-increment: toc-counter;
+    padding: 5px 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    border-bottom: 1px dotted #ccd9f5;
+    font-size: 10pt;
+  }
+  .toc > ol > li::before {
+    content: counter(toc-counter);
+    font-weight: 700;
+    color: #2d5be3;
+    min-width: 20px;
+    font-size: 9pt;
+  }
+  .toc > ol > li span { color: #888; margin-left: auto; font-size: 8.5pt; }
+
+  /* ── Section headers ──────────────────────────────────────── */
+  .section-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 36px 0 18px;
+    padding: 14px 20px;
+    border-radius: 6px;
+    color: #fff;
+  }
+  .section-header .num {
+    font-size: 22pt;
+    font-weight: 900;
+    opacity: 0.9;
+    min-width: 36px;
+  }
+  .section-header h2 {
+    font-size: 14pt;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .sh-blue   { background: linear-gradient(90deg, #1a3a8f, #2d5be3); }
+  .sh-teal   { background: linear-gradient(90deg, #0e7490, #0891b2); }
+  .sh-green  { background: linear-gradient(90deg, #065f46, #059669); }
+  .sh-purple { background: linear-gradient(90deg, #4c1d95, #7c3aed); }
+  .sh-orange { background: linear-gradient(90deg, #92400e, #d97706); }
+  .sh-red    { background: linear-gradient(90deg, #7f1d1d, #dc2626); }
+  .sh-indigo { background: linear-gradient(90deg, #312e81, #4f46e5); }
+  .sh-dark   { background: linear-gradient(90deg, #1f2937, #374151); }
+
+  h3 {
+    font-size: 11pt;
+    font-weight: 700;
+    color: #1a3a8f;
+    margin: 22px 0 10px;
+    padding-left: 10px;
+    border-left: 3px solid #2d5be3;
+  }
+  h4 {
+    font-size: 10pt;
+    font-weight: 600;
+    color: #374151;
+    margin: 16px 0 8px;
+  }
+  p { margin-bottom: 10px; color: #374151; }
+
+  /* ── Code blocks ──────────────────────────────────────────── */
+  pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 6px;
+    padding: 16px 18px;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 8pt;
+    overflow-x: auto;
+    margin: 12px 0 16px;
+    line-height: 1.6;
+    border-left: 3px solid #3b82f6;
+  }
+  pre .comment { color: #64748b; }
+  pre .cmd     { color: #86efac; }
+  pre .var     { color: #fbbf24; }
+  pre .flag    { color: #93c5fd; }
+  code {
+    background: #eff6ff;
+    color: #1d4ed8;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 8.5pt;
+  }
+
+  /* ── Tables ───────────────────────────────────────────────── */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0 18px;
+    font-size: 9pt;
+  }
+  thead tr { background: #1a3a8f; color: #fff; }
+  thead th { padding: 9px 12px; text-align: left; font-weight: 600; }
+  tbody tr:nth-child(even) { background: #f0f5ff; }
+  tbody tr:nth-child(odd)  { background: #fff; }
+  tbody td { padding: 8px 12px; border-bottom: 1px solid #dce8ff; vertical-align: top; }
+  tbody td:first-child { font-weight: 500; color: #1a3a8f; }
+
+  /* ── Callout boxes ────────────────────────────────────────── */
+  .callout {
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    font-size: 9.5pt;
+    border-left: 4px solid;
+  }
+  .callout-title { font-weight: 700; margin-bottom: 6px; font-size: 10pt; }
+  .callout ul { padding-left: 18px; margin-top: 4px; }
+  .callout li { margin-bottom: 4px; }
+  .callout-warn  { background: #fffbeb; border-color: #f59e0b; color: #78350f; }
+  .callout-info  { background: #eff6ff; border-color: #3b82f6; color: #1e3a8a; }
+  .callout-crit  { background: #fff1f2; border-color: #f43f5e; color: #881337; }
+  .callout-ok    { background: #f0fdf4; border-color: #22c55e; color: #14532d; }
+
+  /* ── Step number pills ────────────────────────────────────── */
+  .steps { list-style: none; padding: 0; }
+  .steps li {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    margin-bottom: 10px;
+    padding: 10px 14px;
+    background: #f8faff;
+    border-radius: 6px;
+    border: 1px solid #dce8ff;
+    font-size: 9.5pt;
+  }
+  .step-num {
+    background: #2d5be3;
+    color: #fff;
+    font-weight: 800;
+    font-size: 11pt;
+    min-width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  /* ── Checklist ────────────────────────────────────────────── */
+  .checklist { list-style: none; padding: 0; }
+  .checklist li {
+    padding: 6px 10px 6px 32px;
+    position: relative;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 9.5pt;
+  }
+  .checklist li::before {
+    content: '☐';
+    position: absolute;
+    left: 8px;
+    color: #2d5be3;
+    font-size: 12pt;
+  }
+  .checklist li code { font-size: 7.5pt; }
+
+  /* ── Footer ───────────────────────────────────────────────── */
+  .doc-footer {
+    margin-top: 50px;
+    padding-top: 18px;
+    border-top: 2px solid #dce8ff;
+    display: flex;
+    justify-content: space-between;
+    font-size: 8pt;
+    color: #94a3b8;
+  }
+
+  /* ── Pipeline flow ────────────────────────────────────────── */
+  .pipeline {
+    display: grid;
+    grid-template-columns: 36px 1fr;
+    gap: 0;
+    margin: 14px 0;
+  }
+  .pl-num {
+    background: #4f46e5;
+    color: #fff;
+    font-weight: 800;
+    font-size: 11pt;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px 0 0 6px;
+    padding: 10px 0;
+  }
+  .pl-body {
+    background: #eef2ff;
+    border-radius: 0 6px 6px 0;
+    padding: 9px 14px;
+    margin-bottom: 4px;
+    border: 1px solid #c7d2fe;
+    border-left: none;
+  }
+  .pl-title { font-weight: 700; font-size: 10pt; color: #312e81; }
+  .pl-desc  { font-size: 9pt; color: #4338ca; }
+
+  hr.divider {
+    border: none;
+    border-top: 1px solid #e2e8f0;
+    margin: 28px 0;
+  }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════════ COVER PAGE ════════════════════════════ -->
+<div class="cover">
+  <div class="cover-logo">GenAI Video Platform · Google Cloud Platform</div>
+  <div>
+    <h1>Step-by-Step<br/><span>GCP Deployment</span><br/>Guide</h1>
+    <div class="cover-subtitle">Production Deployment Specification v2.0</div>
+    <div class="cover-desc">
+      A complete, operator-ready guide covering GCP project bootstrapping,
+      Terraform VPC + GKE + Cloud SQL + Redis provisioning, Artifact Registry,
+      Workload Identity Federation, Secret Manager, Kubernetes workload deployments,
+      GCE Ingress with Cloud Armor, Prometheus + Grafana observability, and
+      production go-live validation checklist.
+    </div>
+    <div class="cover-meta">
+      <div><strong>Document Type</strong><br/>GCP Deployment Guide v2.0</div>
+      <div><strong>Primary Region</strong><br/>us-central1</div>
+      <div><strong>Platform</strong><br/>Google Cloud Platform (GCP)</div>
+      <div><strong>GKE Version</strong><br/>1.29+ (Regular channel)</div>
+      <div><strong>GPU Hardware</strong><br/>NVIDIA A100 40 GB / 80 GB</div>
+      <div><strong>Terraform</strong><br/>&gt;= 1.6 | google provider ~&gt; 5.0</div>
+      <div><strong>Registry</strong><br/>Artifact Registry (not gcr.io)</div>
+      <div><strong>Auth</strong><br/>Workload Identity Federation (no JSON keys)</div>
+    </div>
+  </div>
+  <div class="cover-badges">
+    <span class="badge badge-blue">GKE</span>
+    <span class="badge badge-green">Cloud SQL</span>
+    <span class="badge badge-orange">Memorystore</span>
+    <span class="badge badge-yellow">GCS</span>
+    <span class="badge badge-purple">Artifact Registry</span>
+    <span class="badge badge-red">Secret Manager</span>
+    <span class="badge badge-blue">Cloud Armor</span>
+    <span class="badge badge-green">Workload Identity</span>
+  </div>
+</div>
+
+<!-- ════════════════════════ DOCUMENT BODY ═══════════════════════════ -->
+<div class="content">
+
+  <!-- TOC -->
+  <div class="toc">
+    <h2>Table of Contents</h2>
+    <ol>
+      <li>Prerequisites &amp; Tool Versions <span>Step 0</span></li>
+      <li>GCP Project Bootstrap <span>Step 1</span></li>
+      <li>Enable Required APIs <span>Step 2</span></li>
+      <li>Create Terraform State Bucket <span>Step 3</span></li>
+      <li>Terraform Infrastructure Provisioning <span>Step 4</span></li>
+      <li>Artifact Registry Setup <span>Step 5</span></li>
+      <li>GitHub Actions Secrets <span>Step 6</span></li>
+      <li>GKE Cluster Configuration <span>Step 7</span></li>
+      <li>Secret Manager Population <span>Step 8</span></li>
+      <li>Database Migration <span>Step 9</span></li>
+      <li>Upload Triton Model Repository <span>Step 10</span></li>
+      <li>Deploy Kubernetes Workloads <span>Step 11</span></li>
+      <li>Ingress, TLS &amp; Cloud Armor <span>Step 12</span></li>
+      <li>Observability Stack <span>Step 13</span></li>
+      <li>First Production Deploy via CI/CD <span>Step 14</span></li>
+      <li>Production Go-Live Checklist <span>Step 15</span></li>
+    </ol>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-dark">
+    <span class="num">0</span>
+    <h2>Prerequisites &amp; Tool Versions</h2>
+  </div>
+
+  <table>
+    <thead><tr><th>Tool</th><th>Minimum Version</th><th>Install</th></tr></thead>
+    <tbody>
+      <tr><td>gcloud CLI</td><td>455.0.0</td><td><code>curl https://sdk.cloud.google.com | bash</code></td></tr>
+      <tr><td>kubectl</td><td>1.29</td><td><code>gcloud components install kubectl</code></td></tr>
+      <tr><td>Terraform</td><td>1.6.0</td><td><code>brew install hashicorp/tap/terraform</code></td></tr>
+      <tr><td>Helm</td><td>3.14</td><td><code>brew install helm</code></td></tr>
+      <tr><td>Docker Desktop</td><td>24.0</td><td>https://docs.docker.com/get-docker</td></tr>
+      <tr><td>Python</td><td>3.11</td><td><code>pyenv install 3.11</code></td></tr>
+      <tr><td>git</td><td>2.40</td><td>OS package manager</td></tr>
+    </tbody>
+  </table>
+
+<pre>
+<span class="comment"># Verify all tools are installed at minimum versions</span>
+gcloud version && kubectl version --client && terraform version && helm version
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-blue">
+    <span class="num">1</span>
+    <h2>GCP Project Bootstrap</h2>
+  </div>
+
+  <p>Create a dedicated GCP project for the platform. Using a separate project isolates billing, IAM, and audit logs.</p>
+
+<pre>
+<span class="comment"># Authenticate</span>
+gcloud auth login
+gcloud auth application-default login
+
+<span class="comment"># Create project and link billing</span>
+<span class="var">export PROJECT_ID</span>=genai-video-prod
+<span class="var">export BILLING_ACCOUNT</span>=XXXXXX-XXXXXX-XXXXXX   <span class="comment"># gcloud billing accounts list</span>
+
+gcloud projects create <span class="var">${PROJECT_ID}</span> <span class="flag">--name</span>='GenAI Video Platform'
+gcloud config set project <span class="var">${PROJECT_ID}</span>
+gcloud billing projects link <span class="var">${PROJECT_ID}</span> <span class="flag">--billing-account</span>=<span class="var">${BILLING_ACCOUNT}</span>
+
+<span class="comment"># Set default region/zone</span>
+gcloud config set compute/region us-central1
+gcloud config set compute/zone us-central1-a
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-teal">
+    <span class="num">2</span>
+    <h2>Enable Required GCP APIs</h2>
+  </div>
+
+  <div class="callout callout-warn">
+    <div class="callout-title">⚠ Run this once as project owner before any Terraform steps</div>
+    Terraform cannot provision resources for APIs that are not yet enabled.
+  </div>
+
+<pre>
+gcloud services enable \
+  container.googleapis.com \
+  compute.googleapis.com \
+  cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com \
+  sqladmin.googleapis.com \
+  redis.googleapis.com \
+  storage.googleapis.com \
+  secretmanager.googleapis.com \
+  cloudresourcemanager.googleapis.com \
+  iam.googleapis.com \
+  servicenetworking.googleapis.com \
+  monitoring.googleapis.com \
+  logging.googleapis.com \
+  cloudtrace.googleapis.com \
+  iamcredentials.googleapis.com \
+  certificatemanager.googleapis.com
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-green">
+    <span class="num">3</span>
+    <h2>Create Terraform State Bucket</h2>
+  </div>
+
+  <div class="callout callout-crit">
+    <div class="callout-title">🔴 Critical — Must be done BEFORE <code>terraform init</code></div>
+    This bucket is not managed by Terraform itself. It must exist before state can be written.
+    Enable versioning so you can roll back to a previous state if needed.
+  </div>
+
+<pre>
+<span class="comment"># Create GCS bucket for Terraform state with versioning</span>
+gsutil mb <span class="flag">-l</span> us-central1 gs://<span class="var">${PROJECT_ID}</span>-tf-state
+gsutil versioning set on gs://<span class="var">${PROJECT_ID}</span>-tf-state
+
+<span class="comment"># After Terraform creates the genai-terraform SA (Step 4),</span>
+<span class="comment"># restrict bucket access to that SA only:</span>
+<span class="comment"># gsutil iam ch serviceAccount:genai-terraform@${PROJECT_ID}.iam.gserviceaccount.com:objectAdmin \</span>
+<span class="comment">#   gs://${PROJECT_ID}-tf-state</span>
+</pre>
+
+  <p>The bucket name <code>genai-video-prod-tf-state</code> matches <code>infrastructure/terraform/backend.tf</code> and the <code>tf_state_bucket</code> variable default in <code>main.tf</code>.</p>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-blue page-break">
+    <span class="num">4</span>
+    <h2>Terraform Infrastructure Provisioning</h2>
+  </div>
+
+  <div class="callout callout-info">
+    <div class="callout-title">ℹ Before running — update your GitHub repo name</div>
+    Edit <code>infrastructure/terraform/main.tf</code> line 65 and change <code>your-org/genai-video-platform</code>
+    to your actual GitHub org/repo (needed for Workload Identity Federation).
+  </div>
+
+<pre>
+cd infrastructure/terraform
+
+<span class="comment"># Initialise providers and backend</span>
+terraform init
+
+<span class="comment"># Preview all ~40 resources that will be created</span>
+terraform plan <span class="flag">-var</span>="project_id=<span class="var">${PROJECT_ID}</span>" <span class="flag">-out</span>=tfplan
+
+<span class="comment"># Apply — provisions everything in dependency order (~15 min)</span>
+terraform apply tfplan
+</pre>
+
+  <h3>Resources Provisioned by Terraform</h3>
+  <table>
+    <thead><tr><th>Resource Group</th><th>Resources Created</th></tr></thead>
+    <tbody>
+      <tr><td>VPC Networking</td><td>VPC, GKE subnet (10.0.0.0/20 + pod/service secondary ranges), Cloud Router, Cloud NAT</td></tr>
+      <tr><td>Private SQL Networking</td><td>Private IP global address reservation, Service Networking VPC peering</td></tr>
+      <tr><td>GKE Cluster</td><td><code>genai-video-prod-gke</code> — private nodes, Workload Identity, REGULAR release channel</td></tr>
+      <tr><td>Node Pools</td><td><code>cpu-pool</code> (n2-std-8, 2–20), <code>a100-inference-pool</code> (a2-highgpu-1g, 0–8), <code>a100-training-pool</code> (a2-ultragpu-8g, 0–4)</td></tr>
+      <tr><td>GCS Buckets</td><td>raw (NEARLINE@30d, DELETE@365d), processed (DELETE@90d), models (versioned), backups (NEARLINE, DELETE@90d)</td></tr>
+      <tr><td>Cloud SQL</td><td>PostgreSQL 15 HA, db-custom-4-16384, private IP only, 14-day PITR, disk autoresize to 500 GB</td></tr>
+      <tr><td>Memorystore</td><td>Redis 7.0 STANDARD_HA, 8 GB, AUTH + TLS, PRIVATE_SERVICE_ACCESS</td></tr>
+      <tr><td>IAM</td><td>4 service accounts (api, worker, terraform, cloudbuild) with least-privilege role bindings</td></tr>
+      <tr><td>Workload Identity</td><td>WIF pool + GitHub OIDC provider for keyless GitHub Actions authentication</td></tr>
+    </tbody>
+  </table>
+
+<pre>
+<span class="comment"># Capture Terraform outputs for use in subsequent steps</span>
+terraform output <span class="flag">-json</span> > terraform-outputs.json
+
+<span class="var">export GKE_CLUSTER</span>=$(terraform output <span class="flag">-raw</span> gke_cluster_name)
+<span class="var">export MODELS_BUCKET</span>=$(terraform output <span class="flag">-raw</span> models_bucket_name)
+<span class="var">export REDIS_HOST</span>=$(terraform output <span class="flag">-raw</span> redis_host)
+<span class="var">export WIF_PROVIDER</span>=$(terraform output <span class="flag">-raw</span> wif_provider_name)
+<span class="var">export SA_TERRAFORM</span>=$(terraform output <span class="flag">-raw</span> sa_terraform_email)
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-purple">
+    <span class="num">5</span>
+    <h2>Artifact Registry Setup</h2>
+  </div>
+
+  <p>Artifact Registry replaces the deprecated Container Registry (<code>gcr.io</code>). All images are now pushed to <code>us-central1-docker.pkg.dev</code>. The CI/CD pipeline and Kubernetes manifests have been updated accordingly.</p>
+
+<pre>
+<span class="comment"># Create Docker repository in us-central1</span>
+gcloud artifacts repositories create genai-video \
+  <span class="flag">--repository-format</span>=docker \
+  <span class="flag">--location</span>=us-central1 \
+  <span class="flag">--description</span>='GenAI Video Platform container images'
+
+<span class="comment"># Grant worker SA pull access (Terraform already grants cloudbuild SA write)</span>
+gcloud artifacts repositories add-iam-policy-binding genai-video \
+  <span class="flag">--location</span>=us-central1 \
+  <span class="flag">--member</span>="serviceAccount:genai-worker@<span class="var">${PROJECT_ID}</span>.iam.gserviceaccount.com" \
+  <span class="flag">--role</span>='roles/artifactregistry.reader'
+
+<span class="comment"># Configure local Docker to authenticate against AR</span>
+gcloud auth configure-docker us-central1-docker.pkg.dev
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-dark">
+    <span class="num">6</span>
+    <h2>GitHub Actions Secrets</h2>
+  </div>
+
+  <p>The CI/CD pipeline uses Workload Identity Federation — no JSON key files are stored in GitHub. Add the following secrets under <strong>Settings → Secrets → Actions</strong>:</p>
+
+  <table>
+    <thead><tr><th>Secret Name</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>GCP_PROJECT_ID</td><td><code>genai-video-prod</code></td></tr>
+      <tr><td>WIF_PROVIDER</td><td>Value of <code>$WIF_PROVIDER</code> from Terraform output</td></tr>
+      <tr><td>WIF_SERVICE_ACCOUNT</td><td><code>genai-terraform@genai-video-prod.iam.gserviceaccount.com</code></td></tr>
+      <tr><td>PROD_API_KEY</td><td>API key for post-deploy smoke test</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-teal page-break">
+    <span class="num">7</span>
+    <h2>GKE Cluster Configuration</h2>
+  </div>
+
+<pre>
+<span class="comment"># Fetch cluster credentials</span>
+gcloud container clusters get-credentials genai-video-prod-gke \
+  <span class="flag">--region</span> us-central1
+
+<span class="comment"># Apply namespace, NetworkPolicies, ServiceAccounts, RBAC, PDBs, and GCE Ingress</span>
+kubectl apply <span class="flag">-f</span> infrastructure/k8s/security.yaml
+
+<span class="comment"># Verify ServiceAccounts were created</span>
+kubectl get sa <span class="flag">-n</span> genai-video
+<span class="comment"># Expected: genai-api-sa, genai-worker-sa, default</span>
+</pre>
+
+  <h3>7a — Bind Workload Identity to Kubernetes Service Accounts</h3>
+  <p>This allows pods to call GCP APIs (Secret Manager, GCS) without any key files.</p>
+
+<pre>
+<span class="comment"># API pods → genai-api GCP service account</span>
+gcloud iam service-accounts add-iam-policy-binding \
+  genai-api@<span class="var">${PROJECT_ID}</span>.iam.gserviceaccount.com \
+  <span class="flag">--role</span>='roles/iam.workloadIdentityUser' \
+  <span class="flag">--member</span>="serviceAccount:<span class="var">${PROJECT_ID}</span>.svc.id.goog[genai-video/genai-api-sa]"
+
+<span class="comment"># GPU worker pods → genai-worker GCP service account</span>
+gcloud iam service-accounts add-iam-policy-binding \
+  genai-worker@<span class="var">${PROJECT_ID}</span>.iam.gserviceaccount.com \
+  <span class="flag">--role</span>='roles/iam.workloadIdentityUser' \
+  <span class="flag">--member</span>="serviceAccount:<span class="var">${PROJECT_ID}</span>.svc.id.goog[genai-video/genai-worker-sa]"
+</pre>
+
+  <h3>7b — Verify GPU Driver on A100 Inference Nodes</h3>
+  <div class="callout callout-warn">
+    <div class="callout-title">⏱ GPU node cold-start takes 3–5 minutes from scale-zero</div>
+    The inference pool starts at 0 nodes. Scheduling a GPU pod triggers the autoscaler.
+  </div>
+
+<pre>
+<span class="comment"># Trigger a GPU node to spin up</span>
+kubectl get nodes <span class="flag">-l</span> cloud.google.com/gke-accelerator=nvidia-tesla-a100
+
+<span class="comment"># Verify NVIDIA driver installed on a node (replace NODE_NAME)</span>
+kubectl debug node/&lt;NODE_NAME&gt; <span class="flag">-it</span> <span class="flag">--image</span>=ubuntu \
+  -- bash <span class="flag">-c</span> 'chroot /host nvidia-smi'
+<span class="comment"># Expected: Driver Version: 525.x+   CUDA Version: 12.x</span>
+</pre>
+
+  <h3>7c — Install DCGM Exporter (GPU metrics for Prometheus)</h3>
+
+<pre>
+helm repo add gpu-helm-charts https://nvidia.github.io/dcgm-exporter/helm-charts
+helm upgrade <span class="flag">--install</span> dcgm-exporter gpu-helm-charts/dcgm-exporter \
+  <span class="flag">--namespace</span> genai-video \
+  <span class="flag">--set</span> serviceMonitor.enabled=true \
+  <span class="flag">--set</span> "nodeSelector.'cloud\.google\.com/gke-accelerator'=nvidia-tesla-a100"
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-red">
+    <span class="num">8</span>
+    <h2>Secret Manager Population</h2>
+  </div>
+
+  <p>All platform secrets are stored in GCP Secret Manager. Pods access them via Workload Identity — no secret values are ever hardcoded or stored as files.</p>
+
+  <table>
+    <thead><tr><th>Secret Name</th><th>Content</th><th>Rotation</th></tr></thead>
+    <tbody>
+      <tr><td>genai-jwt-secret-key</td><td>256-bit hex JWT signing key</td><td>Quarterly (automated)</td></tr>
+      <tr><td>genai-database-url</td><td>postgresql+asyncpg://user:pass@host/db</td><td>On password rotation</td></tr>
+      <tr><td>genai-redis-url</td><td>redis://:password@host:6379/0</td><td>On password rotation</td></tr>
+      <tr><td>genai-celery-broker-url</td><td>redis://:password@host:6379/1</td><td>With redis-url</td></tr>
+      <tr><td>genai-redis-auth</td><td>Redis AUTH password</td><td>Annually</td></tr>
+      <tr><td>genai-wandb-api-key</td><td>W&amp;B API key</td><td>On W&amp;B key rotation</td></tr>
+      <tr><td>genai-hf-token</td><td>HuggingFace API token (gated model access)</td><td>Annually</td></tr>
+    </tbody>
+  </table>
+
+<pre>
+<span class="comment"># JWT signing key</span>
+JWT_KEY=$(openssl rand <span class="flag">-hex</span> 32)
+echo <span class="flag">-n</span> "<span class="var">${JWT_KEY}</span>" | gcloud secrets create genai-jwt-secret-key \
+  <span class="flag">--data-file</span>=- <span class="flag">--replication-policy</span>=automatic
+
+<span class="comment"># Database password + URL</span>
+DB_PASS=$(openssl rand <span class="flag">-base64</span> 32 | tr <span class="flag">-dc</span> 'a-zA-Z0-9' | head <span class="flag">-c</span> 24)
+DB_HOST=$(gcloud sql instances describe genai-video-prod-postgres \
+  <span class="flag">--format</span>='get(ipAddresses[0].ipAddress)')
+gcloud sql users create genai <span class="flag">--instance</span>=genai-video-prod-postgres <span class="flag">--password</span>="<span class="var">${DB_PASS}</span>"
+echo <span class="flag">-n</span> "postgresql+asyncpg://genai:<span class="var">${DB_PASS}</span>@<span class="var">${DB_HOST}</span>/genai_video" | \
+  gcloud secrets create genai-database-url <span class="flag">--data-file</span>=-
+
+<span class="comment"># Redis URL + auth string</span>
+REDIS_AUTH=$(gcloud redis instances get-auth-string genai-video-prod-redis \
+  <span class="flag">--region</span>=us-central1)
+echo <span class="flag">-n</span> "redis://:<span class="var">${REDIS_AUTH}</span>@<span class="var">${REDIS_HOST}</span>:6379/0" | \
+  gcloud secrets create genai-redis-url <span class="flag">--data-file</span>=-
+echo <span class="flag">-n</span> "redis://:<span class="var">${REDIS_AUTH}</span>@<span class="var">${REDIS_HOST}</span>:6379/1" | \
+  gcloud secrets create genai-celery-broker-url <span class="flag">--data-file</span>=-
+echo <span class="flag">-n</span> "<span class="var">${REDIS_AUTH}</span>" | gcloud secrets create genai-redis-auth <span class="flag">--data-file</span>=-
+
+<span class="comment"># External API tokens (fill in real values)</span>
+echo <span class="flag">-n</span> "YOUR_WANDB_KEY" | gcloud secrets create genai-wandb-api-key <span class="flag">--data-file</span>=-
+echo <span class="flag">-n</span> "YOUR_HF_TOKEN"  | gcloud secrets create genai-hf-token <span class="flag">--data-file</span>=-
+</pre>
+
+  <h3>8a — Install External Secrets Operator</h3>
+  <p>ESO syncs Secret Manager values into Kubernetes Secrets automatically, enabling rotation without pod restarts.</p>
+
+<pre>
+helm repo add external-secrets https://charts.external-secrets.io
+helm upgrade <span class="flag">--install</span> external-secrets external-secrets/external-secrets \
+  <span class="flag">--namespace</span> external-secrets <span class="flag">--create-namespace</span>
+
+<span class="comment"># Apply ClusterSecretStore + ExternalSecret (substitute PROJECT_ID first)</span>
+sed "s/\${PROJECT_ID}/<span class="var">${PROJECT_ID}</span>/g" k8s/external-secrets.yaml | kubectl apply <span class="flag">-f</span> -
+
+<span class="comment"># Verify secrets synced into the genai-secrets K8s Secret</span>
+kubectl get secret genai-secrets <span class="flag">-n</span> genai-video
+kubectl describe externalsecret genai-platform-secrets <span class="flag">-n</span> genai-video
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-green page-break">
+    <span class="num">9</span>
+    <h2>Database Migration</h2>
+  </div>
+
+  <p>Alembic migrations run as a Kubernetes Job before the API deployment. The Job uses the same image as the API pod and reads the database URL from the <code>genai-secrets</code> Kubernetes Secret.</p>
+
+<pre>
+<span class="var">export IMAGE_TAG</span>=$(git rev-parse <span class="flag">--short</span> HEAD)
+
+kubectl apply <span class="flag">-f</span> - &lt;&lt;EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+  namespace: genai-video
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      serviceAccountName: genai-api-sa
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: us-central1-docker.pkg.dev/<span class="var">${PROJECT_ID}</span>/genai-video/genai-api:<span class="var">${IMAGE_TAG}</span>
+          command: ['alembic', 'upgrade', 'head']
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: genai-secrets, key: database-url }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 512Mi }
+EOF
+
+<span class="comment"># Wait for completion (max 2 min) and print logs</span>
+kubectl wait <span class="flag">--for</span>=condition=complete job/db-migrate <span class="flag">-n</span> genai-video <span class="flag">--timeout</span>=120s
+kubectl logs job/db-migrate <span class="flag">-n</span> genai-video
+</pre>
+
+  <div class="callout callout-ok">
+    <div class="callout-title">✅ Migration Safety Rules</div>
+    <ul>
+      <li>All migrations must be backwards-compatible — never drop a column in the same migration that removes its code reference</li>
+      <li>Test on a Cloud SQL clone (<code>pg_restore</code> from backup) before running on production</li>
+      <li>Use <code>alembic --sql</code> to preview the SQL that will execute</li>
+      <li>Pin the migration Job image tag to the same SHA as the API deployment</li>
+    </ul>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-purple">
+    <span class="num">10</span>
+    <h2>Upload Triton Model Repository</h2>
+  </div>
+
+  <p>Triton reads model weights directly from GCS. The model repository must be populated before Triton starts — otherwise pods will fail their readiness probe.</p>
+
+<pre>
+<span class="comment"># Upload model configs and weights to the models GCS bucket</span>
+gsutil <span class="flag">-m</span> cp <span class="flag">-r</span> triton-models/ gs://genai-video-prod-models/triton-models/
+
+<span class="comment"># Expected structure:</span>
+<span class="comment"># gs://genai-video-prod-models/triton-models/</span>
+<span class="comment">#   video_diffusion/</span>
+<span class="comment">#     config.pbtxt</span>
+<span class="comment">#     1/model.plan       (TensorRT engine or ONNX)</span>
+<span class="comment">#   lora_adapter/</span>
+<span class="comment">#     config.pbtxt</span>
+<span class="comment">#     1/model.py         (Python backend with dynamic LoRA loading)</span>
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-blue page-break">
+    <span class="num">11</span>
+    <h2>Deploy Kubernetes Workloads</h2>
+  </div>
+
+  <table>
+    <thead><tr><th>Workload</th><th>Node Pool</th><th>Replicas</th><th>Key Settings</th></tr></thead>
+    <tbody>
+      <tr><td>genai-api</td><td>cpu-pool</td><td>3 (HPA 3–20)</td><td>readiness: /health/ready, rolling update, 60s stabilise</td></tr>
+      <tr><td>genai-gpu-worker</td><td>a100-inference-pool</td><td>0–8 (KEDA)</td><td>concurrency=1, /dev/shm 16Gi, runtimeClass: nvidia</td></tr>
+      <tr><td>triton-server</td><td>a100-inference-pool</td><td>1</td><td>model-repo from GCS, readiness: /v2/health/ready</td></tr>
+    </tbody>
+  </table>
+
+<pre>
+<span class="var">export IMAGE_TAG</span>=$(git rev-parse <span class="flag">--short</span> HEAD)
+
+<span class="comment"># Substitute placeholders and apply all workloads</span>
+sed <span class="flag">-e</span> "s|IMAGE_TAG|<span class="var">${IMAGE_TAG}</span>|g" \
+    <span class="flag">-e</span> "s|PROJECT_ID|<span class="var">${PROJECT_ID}</span>|g" \
+    infrastructure/k8s/deployments.yaml | kubectl apply <span class="flag">-f</span> -
+
+<span class="comment"># Wait for API rollout (3 replicas must be Ready)</span>
+kubectl rollout status deployment/genai-api <span class="flag">-n</span> genai-video <span class="flag">--timeout</span>=300s
+
+<span class="comment"># GPU workers may take 3-5 min for A100 node cold-start from zero</span>
+kubectl rollout status deployment/genai-gpu-worker <span class="flag">-n</span> genai-video <span class="flag">--timeout</span>=600s
+
+<span class="comment"># Verify all pods running</span>
+kubectl get pods <span class="flag">-n</span> genai-video
+</pre>
+
+  <h3>11a — Install KEDA for GPU Worker Autoscaling</h3>
+
+<pre>
+helm repo add kedacore https://kedacore.github.io/charts
+helm upgrade <span class="flag">--install</span> keda kedacore/keda <span class="flag">--namespace</span> keda <span class="flag">--create-namespace</span>
+
+<span class="comment"># ScaledObject: scale from 0 to 8 workers based on Redis queue depth</span>
+kubectl apply <span class="flag">-f</span> - &lt;&lt;EOF
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: genai-worker-scaler
+  namespace: genai-video
+spec:
+  scaleTargetRef:
+    name: genai-gpu-worker
+  minReplicaCount: 0
+  maxReplicaCount: 8
+  cooldownPeriod: 300
+  triggers:
+    - type: redis
+      metadata:
+        address: <span class="var">${REDIS_HOST}</span>:6379
+        listName: gpu-high
+        listLength: "2"
+EOF
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-orange">
+    <span class="num">12</span>
+    <h2>Ingress, TLS &amp; Cloud Armor</h2>
+  </div>
+
+  <p>The platform uses GKE Ingress backed by a GCP External Application Load Balancer. The ALB provides global anycast, DDoS protection (Cloud Armor WAF), and automatic TLS via GCP-managed certificates. The <code>ManagedCertificate</code> and <code>BackendConfig</code> resources are already defined in <code>infrastructure/k8s/security.yaml</code>.</p>
+
+<pre>
+<span class="comment"># Reserve global static IP for the load balancer</span>
+gcloud compute addresses create genai-video-api-ip <span class="flag">--global</span> <span class="flag">--ip-version</span>=IPV4
+
+<span class="var">export API_IP</span>=$(gcloud compute addresses describe genai-video-api-ip \
+  <span class="flag">--global</span> <span class="flag">--format</span>='get(address)')
+echo "➡  Create DNS A record:  api.genai-video.example.com → <span class="var">${API_IP}</span>"
+
+<span class="comment"># Create Cloud Armor WAF policy</span>
+gcloud compute security-policies create genai-video-security-policy \
+  <span class="flag">--description</span>='GenAI Video API WAF policy'
+
+<span class="comment"># Throttle rule: max 100 req/min per IP → HTTP 429</span>
+gcloud compute security-policies rules create 1000 \
+  <span class="flag">--security-policy</span>=genai-video-security-policy \
+  <span class="flag">--expression</span>='true' \
+  <span class="flag">--action</span>=throttle \
+  <span class="flag">--rate-limit-threshold-count</span>=100 \
+  <span class="flag">--rate-limit-threshold-interval-sec</span>=60 \
+  <span class="flag">--conform-action</span>=allow \
+  <span class="flag">--exceed-action</span>=deny-429
+
+<span class="comment"># ManagedCertificate + BackendConfig + GCE Ingress already applied in Step 7</span>
+<span class="comment"># TLS provisioning takes ~10-20 min after DNS A record propagates</span>
+</pre>
+
+  <h3>12a — Cloud CDN for Video Delivery</h3>
+
+<pre>
+<span class="comment"># Serve processed videos via Cloud CDN (offloads all video bandwidth from API)</span>
+gcloud compute backend-buckets create genai-video-cdn \
+  <span class="flag">--gcs-bucket-name</span>=genai-video-prod-processed \
+  <span class="flag">--enable-cdn</span> \
+  <span class="flag">--cache-mode</span>=CACHE_ALL_STATIC \
+  <span class="flag">--default-ttl</span>=3600
+<span class="comment"># API returns V4 signed URLs with 1h expiry — no application proxy needed</span>
+</pre>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-indigo page-break">
+    <span class="num">13</span>
+    <h2>Observability Stack</h2>
+  </div>
+
+<pre>
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+
+helm upgrade <span class="flag">--install</span> monitoring prometheus-community/kube-prometheus-stack \
+  <span class="flag">--namespace</span> monitoring <span class="flag">--create-namespace</span> \
+  <span class="flag">--set</span> grafana.adminPassword="<span class="var">${GRAFANA_ADMIN_PASSWORD}</span>" \
+  <span class="flag">--set</span> prometheus.prometheusSpec.retention=15d \
+  <span class="flag">--set</span> prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage=50Gi
+
+<span class="comment"># Load the platform Grafana dashboard</span>
+kubectl create configmap genai-dashboard \
+  <span class="flag">--from-file</span>=infrastructure/monitoring/grafana/dashboards/main.json \
+  <span class="flag">-n</span> monitoring <span class="flag">--dry-run</span>=client <span class="flag">-o</span> yaml | kubectl apply <span class="flag">-f</span> -
+
+<span class="comment"># Apply Prometheus alert rules</span>
+kubectl apply <span class="flag">-f</span> infrastructure/monitoring/rules/alerts.yml <span class="flag">-n</span> monitoring
+
+<span class="comment"># Create Cloud Logging metric for inference error rate</span>
+gcloud logging metrics create inference-error-rate \
+  <span class="flag">--description</span>='Count of inference job failures' \
+  <span class="flag">--log-filter</span>='resource.type=k8s_container AND labels."k8s-pod/app"=genai-gpu-worker AND jsonPayload.event=job_failed'
+
+<span class="comment"># Access Grafana (dev/tunnel)</span>
+kubectl port-forward svc/monitoring-grafana 3000:80 <span class="flag">-n</span> monitoring
+<span class="comment"># http://localhost:3000  →  admin / ${GRAFANA_ADMIN_PASSWORD}</span>
+</pre>
+
+  <h3>Alerting Policy Reference</h3>
+  <table>
+    <thead><tr><th>Alert</th><th>Severity</th><th>Channel</th><th>Threshold</th></tr></thead>
+    <tbody>
+      <tr><td>InferenceLatencyHigh</td><td>Warning</td><td>Slack #ml-platform</td><td>P99 &gt; 120s for 2 min</td></tr>
+      <tr><td>InferenceErrorRateHigh</td><td>Critical</td><td>PagerDuty</td><td>&gt; 5% for 3 min</td></tr>
+      <tr><td>JobQueueDepthHigh</td><td>Warning</td><td>Slack #ml-platform</td><td>queue_depth &gt; 50 for 5 min</td></tr>
+      <tr><td>GPUMemoryCritical</td><td>Critical</td><td>PagerDuty</td><td>&gt; 95% for 1 min</td></tr>
+      <tr><td>GPUUtilisationLow</td><td>Info</td><td>Slack #cost-alerts</td><td>&lt; 20% for 15 min</td></tr>
+      <tr><td>APIAvailabilityLow</td><td>Critical</td><td>PagerDuty</td><td>&lt; 99.5% for 5 min</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-purple page-break">
+    <span class="num">14</span>
+    <h2>First Production Deploy via CI/CD</h2>
+  </div>
+
+  <p>Push to <code>main</code> to trigger the full 8-stage pipeline defined in <code>.github/workflows/ci-cd.yml</code>. Each stage must pass before the next runs.</p>
+
+  <div style="margin: 16px 0;">
+    <div style="display:grid; grid-template-columns: 36px 1fr; gap: 4px;">
+      <div style="background:#4f46e5;color:#fff;font-weight:800;font-size:11pt;display:flex;align-items:center;justify-content:center;border-radius:6px 0 0 6px;padding:10px 0;">1</div>
+      <div style="background:#eef2ff;border-radius:0 6px 6px 0;padding:9px 14px;border:1px solid #c7d2fe;border-left:none;margin-bottom:4px;"><span style="font-weight:700;font-size:10pt;color:#312e81;">Code Push</span><br/><span style="font-size:9pt;color:#4338ca;">Developer pushes to main or creates a release tag</span></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 36px 1fr; gap: 4px;">
+      <div style="background:#0e7490;color:#fff;font-weight:800;font-size:11pt;display:flex;align-items:center;justify-content:center;border-radius:6px 0 0 6px;padding:10px 0;">2</div>
+      <div style="background:#ecfeff;border-radius:0 6px 6px 0;padding:9px 14px;border:1px solid #a5f3fc;border-left:none;margin-bottom:4px;"><span style="font-weight:700;font-size:10pt;color:#164e63;">Lint + Test</span><br/><span style="font-size:9pt;color:#0e7490;">Ruff, MyPy, pytest (80% coverage gate), Bandit SAST, Trivy container scan</span></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 36px 1fr; gap: 4px;">
+      <div style="background:#7c3aed;color:#fff;font-weight:800;font-size:11pt;display:flex;align-items:center;justify-content:center;border-radius:6px 0 0 6px;padding:10px 0;">3</div>
+      <div style="background:#f5f3ff;border-radius:0 6px 6px 0;padding:9px 14px;border:1px solid #ddd6fe;border-left:none;margin-bottom:4px;"><span style="font-weight:700;font-size:10pt;color:#4c1d95;">Docker Build</span><br/><span style="font-size:9pt;color:#6d28d9;">Multi-stage build — API image + GPU worker image (layer-cached)</span></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 36px 1fr; gap: 4px;">
+      <div style="background:#d97706;color:#fff;font-weight:800;font-size:11pt;display:flex;align-items:center;justify-content:center;border-radius:6px 0 0 6px;padding:10px 0;">4</div>
+      <div style="background:#fffbeb;border-radius:0 6px 6px 0;padding:9px 14px;border:1px solid #fde68a;border-left:none;margin-bottom:4px;"><span style="font-weight:700;font-size:10pt;color:#78350f;">Push to Artifact Registry</span><br/><span style="font-size:9pt;color:#92400e;">Images tagged with git SHA pushed to us-central1-docker.pkg.dev</span></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 36px 1fr; gap: 4px;">
+      <div style="background:#1a3a8f;color:#fff;font-weight:800;font-size:11pt;display:flex;align-items:center;justify-content:center;border-radius:6px 0 0 6px;padding:10px 0;">5</div>
+      <div style="background:#eff6ff;border-radius:0 6px 6px 0;padding:9px 14px;border:1px solid #bfdbfe;border-left:none;margin-bottom:4px;"><span style="font-weight:700;font-size:10pt;color:#1e3a8a;">Deploy to GKE</span><br/><span style="font-size:9pt;color:#1d4ed8;">kubectl apply + rollout status wait (300s timeout), genai-video-prod-gke</span></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 36px 1fr; gap: 4px;">
+      <div style="background:#059669;color:#fff;font-weight:800;font-size:11pt;display:flex;align-items:center;justify-content:center;border-radius:6px 0 0 6px;padding:10px 0;">6</div>
+      <div style="background:#f0fdf4;border-radius:0 6px 6px 0;padding:9px 14px;border:1px solid #bbf7d0;border-left:none;margin-bottom:4px;"><span style="font-weight:700;font-size:10pt;color:#065f46;">Smoke Test</span><br/><span style="font-size:9pt;color:#047857;">post_deploy_eval.py: 3 live generation requests, success rate ≥ 80%</span></div>
+    </div>
+    <div style="display:grid; grid-template-columns: 36px 1fr; gap: 4px;">
+      <div style="background:#dc2626;color:#fff;font-weight:800;font-size:11pt;display:flex;align-items:center;justify-content:center;border-radius:6px 0 0 6px;padding:10px 0;">7</div>
+      <div style="background:#fff1f2;border-radius:0 6px 6px 0;padding:9px 14px;border:1px solid #fecdd3;border-left:none;"><span style="font-weight:700;font-size:10pt;color:#881337;">Rollback on Fail</span><br/><span style="font-size:9pt;color:#be123c;">kubectl rollout undo if smoke test fails or rollout hangs past timeout</span></div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="section-header sh-green page-break">
+    <span class="num">15</span>
+    <h2>Production Go-Live Checklist</h2>
+  </div>
+
+  <p>Run through each item sequentially after the first full production deploy. Every item must be confirmed before announcing general availability.</p>
+
+  <h3>Infrastructure</h3>
+  <ul class="checklist">
+    <li>Terraform plan shows zero drift — <code>terraform plan -detailed-exitcode</code> exits 0</li>
+    <li>All GKE nodes Ready — <code>kubectl get nodes</code></li>
+    <li>GPU driver installed on A100 inference nodes — <code>nvidia-smi</code> via <code>kubectl debug</code></li>
+    <li>Cloud SQL HA replica in sync — <code>gcloud sql instances describe genai-video-prod-postgres</code></li>
+    <li>Redis AUTH enabled and TLS active — <code>redis-cli -a $AUTH --tls -h $HOST PING</code> returns PONG</li>
+    <li>All GCS buckets exist with correct lifecycle rules — <code>gsutil ls -L gs://genai-video-prod-*</code></li>
+  </ul>
+
+  <h3>Application</h3>
+  <ul class="checklist">
+    <li>All 3 API replicas Running — <code>kubectl get pods -n genai-video -l app=genai-api</code></li>
+    <li>Health <code>/health/ready</code> returns HTTP 200 — <code>curl https://api.genai-video.example.com/health/ready</code></li>
+    <li>OpenAPI schema not exposed in prod — <code>curl /openapi.json</code> returns 404</li>
+    <li>JWT auth blocks unauthenticated requests — <code>curl /api/v1/inference/jobs</code> returns 401</li>
+    <li>Rate limiter headers present — response contains <code>X-RateLimit-Remaining</code></li>
+    <li>WebSocket endpoint reachable — <code>wscat -c wss://api.genai-video.example.com/ws/jobs/test-id</code></li>
+  </ul>
+
+  <h3>ML / Inference</h3>
+  <ul class="checklist">
+    <li>Triton health returns ready — <code>curl http://triton-server:8000/v2/health/ready</code> from inside cluster</li>
+    <li>Text-to-video job completes end-to-end — POST to <code>/api/v1/inference/generate</code> + poll for <code>completed</code></li>
+    <li>Output video is valid MP4 — <code>ffprobe</code> on signed GCS URL</li>
+    <li>Model warmup completes in &lt; 60s — check worker logs for <code>warmup_complete</code> event</li>
+    <li>W&amp;B and MLflow tracking active — verify dashboards show last training run</li>
+  </ul>
+
+  <h3>Security</h3>
+  <ul class="checklist">
+    <li>No public IP on GKE nodes — <code>kubectl get nodes -o wide</code> shows no EXTERNAL-IP</li>
+    <li>Secret Manager secrets inaccessible from outside cluster without Workload Identity</li>
+    <li>Trivy scan shows no CRITICAL CVEs — review latest Artifact Registry scan report</li>
+    <li>Cloud Armor policy attached to ALB — <code>gcloud compute backend-services list</code></li>
+    <li>Audit logs enabled on all APIs — <code>gcloud logging sinks list</code></li>
+  </ul>
+
+  <h3>Observability</h3>
+  <ul class="checklist">
+    <li>Prometheus scraping all targets — Grafana Explore: <code>up{job="genai-api"} == 1</code></li>
+    <li>DCGM GPU metrics visible — <code>gpu_utilisation_percent</code> in Grafana</li>
+    <li>Alertmanager test alert fires — send test notification via Alertmanager UI</li>
+    <li>Log-based metrics flowing — Cloud Monitoring → Metrics Explorer</li>
+    <li>Grafana dashboard loads — all 12 panels show data</li>
+  </ul>
+
+  <hr class="divider"/>
+
+  <h3>Post Go-Live Actions</h3>
+  <table>
+    <thead><tr><th>Action</th><th>Command / Location</th></tr></thead>
+    <tbody>
+      <tr><td>Update GitHub repo variable</td><td>Edit <code>main.tf:65</code>, re-run <code>terraform apply</code></td></tr>
+      <tr><td>Restrict TF state bucket</td><td>Grant <code>objectAdmin</code> to genai-terraform SA only on state bucket</td></tr>
+      <tr><td>Set billing budget alert</td><td><code>gcloud billing budgets create --budget-amount=10000USD</code></td></tr>
+      <tr><td>Enable Spot VMs on inference pool</td><td>Edit <code>gpu_inference_nodes</code> node pool — add <code>spot = true</code></td></tr>
+      <tr><td>Verify DNS propagation for TLS</td><td><code>dig api.genai-video.example.com</code> → static IP from Step 12</td></tr>
+      <tr><td>Schedule quarterly secret rotation</td><td>JWT key, DB password via Cloud Scheduler + Secret Manager</td></tr>
+    </tbody>
+  </table>
+
+  <div class="doc-footer">
+    <span>GenAI Video Platform · GCP Deployment Guide v2.0 · CONFIDENTIAL</span>
+    <span>Terraform &gt;= 1.6 · GKE 1.29+ · Artifact Registry · Workload Identity Federation</span>
+  </div>
+
+</div><!-- /content -->
+
+<div class="no-print" style="
+  position: fixed; bottom: 20px; right: 20px;
+  background: #1a3a8f; color: #fff;
+  padding: 12px 22px; border-radius: 6px;
+  font-family: sans-serif; font-size: 11pt;
+  cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  z-index: 999;"
+  onclick="window.print()">
+  🖨 Save as PDF
+</div>
+
+</body>
+</html>

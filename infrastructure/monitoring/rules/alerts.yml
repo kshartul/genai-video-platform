@@ -1,0 +1,142 @@
+# infrastructure/monitoring/rules/alerts.yml
+groups:
+  - name: inference_sla
+    interval: 30s
+    rules:
+      # P99 inference latency > 120s
+      - alert: InferenceLatencyHigh
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(inference_duration_seconds_bucket[5m])) by (le, mode)
+          ) > 120
+        for: 2m
+        labels:
+          severity: warning
+          team: ml-platform
+        annotations:
+          summary: "P99 inference latency > 120s for {{ $labels.mode }}"
+          description: "P99 latency is {{ $value | humanizeDuration }}. SLA is 120s."
+          runbook: "https://wiki.internal/runbooks/inference-latency"
+
+      # Error rate > 5%
+      - alert: InferenceErrorRateHigh
+        expr: |
+          sum(rate(inference_requests_total{status="error"}[5m])) by (mode)
+          /
+          sum(rate(inference_requests_total[5m])) by (mode)
+          > 0.05
+        for: 3m
+        labels:
+          severity: critical
+          team: ml-platform
+        annotations:
+          summary: "Inference error rate > 5% for {{ $labels.mode }}"
+          description: "Error rate: {{ $value | humanizePercentage }}"
+
+      # Queue depth > 50 jobs
+      - alert: JobQueueDepthHigh
+        expr: queue_depth_total > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Job queue depth is {{ $value }} — possible GPU starvation"
+
+  - name: gpu_health
+    interval: 15s
+    rules:
+      # GPU memory > 95%
+      - alert: GPUMemoryCritical
+        expr: |
+          gpu_memory_used_bytes / gpu_memory_total_bytes > 0.95
+        for: 1m
+        labels:
+          severity: critical
+          team: ml-platform
+        annotations:
+          summary: "GPU {{ $labels.gpu_id }} on {{ $labels.node }} memory > 95%"
+          description: "{{ $value | humanizePercentage }} GPU memory used — OOM imminent"
+
+      # GPU utilisation < 20% for 15min (idle waste)
+      - alert: GPUUtilisationLow
+        expr: gpu_utilisation_percent < 20
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "GPU {{ $labels.gpu_id }} utilisation < 20% for 15min"
+          description: "Consider scaling down to reduce cost"
+
+      # GPU utilisation > 95% (saturation)
+      - alert: GPUSaturated
+        expr: gpu_utilisation_percent > 95
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GPU {{ $labels.gpu_id }} saturated at {{ $value }}%"
+
+  - name: model_quality
+    interval: 60s
+    rules:
+      # CLIP score dropped > 10% from baseline
+      - alert: ModelQualityDegraded
+        expr: |
+          (
+            model_clip_score
+            - model_clip_score offset 1h
+          ) / model_clip_score offset 1h < -0.10
+        for: 10m
+        labels:
+          severity: warning
+          team: ml-platform
+        annotations:
+          summary: "CLIP score dropped > 10% for {{ $labels.model_version }}"
+          description: "Possible model degradation or distribution shift"
+          action: "Check Evidently drift report and recent deployments"
+
+  - name: api_health
+    interval: 30s
+    rules:
+      # API availability < 99.5%
+      - alert: APIAvailabilityLow
+        expr: |
+          sum(rate(api_request_duration_seconds_count{status_code!~"5.."}[5m]))
+          /
+          sum(rate(api_request_duration_seconds_count[5m]))
+          < 0.995
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API availability below 99.5%"
+
+      # P95 API latency > 5s
+      - alert: APILatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(api_request_duration_seconds_bucket[5m])) by (le, endpoint)
+          ) > 5
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 API latency > 5s on {{ $labels.endpoint }}"
+
+  - name: training
+    interval: 60s
+    rules:
+      # Training loss not decreasing for 30min (divergence/stuck)
+      - alert: TrainingLossStagnant
+        expr: |
+          (
+            training_loss
+            - training_loss offset 30m
+          ) > -0.001
+        for: 30m
+        labels:
+          severity: warning
+          team: ml-platform
+        annotations:
+          summary: "Training loss not decreasing for run {{ $labels.run_name }}"
+          action: "Check learning rate, gradient norms, and data pipeline"

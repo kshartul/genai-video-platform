@@ -1,0 +1,50 @@
+# ── API Service Dockerfile ────────────────────────────────────────────────────
+# infrastructure/docker/Dockerfile.api
+# Multi-stage build: builder installs deps, runtime is lean
+FROM python:3.11-slim as builder
+
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential curl git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements/base.txt requirements/api.txt ./requirements/
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir --prefix=/install \
+        -r requirements/base.txt \
+        -r requirements/api.txt
+
+# ── Runtime stage ─────────────────────────────────────────────────────────────
+FROM python:3.11-slim as api
+
+WORKDIR /app
+RUN groupadd -r appuser && useradd -r -g appuser appuser
+
+# FFmpeg for media processing
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg libsm6 libxext6 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /install /usr/local
+COPY . .
+
+RUN chown -R appuser:appuser /app
+USER appuser
+
+ENV PYTHONPATH=/app \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:8000/health/live || exit 1
+
+CMD ["uvicorn", "api.app:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8000", \
+     "--workers", "4", \
+     "--worker-class", "uvicorn.workers.UvicornWorker", \
+     "--access-log", \
+     "--proxy-headers", \
+     "--forwarded-allow-ips", "*"]

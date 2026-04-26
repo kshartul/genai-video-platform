@@ -1,0 +1,310 @@
+# infrastructure/k8s/api-deployment.yaml
+# FastAPI inference API — horizontal autoscaling on CPU/memory
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-api
+  namespace: genai-video
+  labels:
+    app: genai-api
+    tier: api
+    version: "1.0.0"
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: genai-api
+  template:
+    metadata:
+      labels:
+        app: genai-api
+        tier: api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: genai-api-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api
+          image: us-central1-docker.pkg.dev/PROJECT_ID/genai-video/genai-api:IMAGE_TAG
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            - name: ENVIRONMENT
+              value: "production"
+            - name: WORKERS
+              value: "4"
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: genai-secrets
+                  key: jwt-secret-key
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: genai-secrets
+                  key: database-url
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: genai-secrets
+                  key: redis-url
+            - name: CELERY_BROKER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: genai-secrets
+                  key: redis-url
+            - name: CELERY_RESULT_BACKEND
+              valueFrom:
+                secretKeyRef:
+                  name: genai-secrets
+                  key: redis-url
+            - name: TRITON_URL
+              value: "grpc://triton-server:8001"
+            - name: GCP_PROJECT_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['gcp-project-id']
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "4Gi"
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: model-cache
+              mountPath: /model-cache
+      volumes:
+        - name: model-cache
+          emptyDir:
+            sizeLimit: 20Gi
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: genai-api
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: genai-api-svc
+  namespace: genai-video
+spec:
+  selector:
+    app: genai-api
+  ports:
+    - port: 80
+      targetPort: 8000
+      protocol: TCP
+  type: ClusterIP
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: genai-api-hpa
+  namespace: genai-video
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: genai-api
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 75
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 3
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+
+---
+# GPU Worker Deployment — Celery workers for video generation
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-gpu-worker
+  namespace: genai-video
+  labels:
+    app: genai-gpu-worker
+    tier: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: genai-gpu-worker
+  template:
+    metadata:
+      labels:
+        app: genai-gpu-worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-a100
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      runtimeClassName: nvidia
+      containers:
+        - name: celery-worker
+          image: us-central1-docker.pkg.dev/PROJECT_ID/genai-video/genai-worker:IMAGE_TAG
+          command:
+            - celery
+            - -A
+            - services.queue.celery_tasks.celery_app
+            - worker
+            - --queues=gpu-high,gpu-training
+            - --concurrency=1           # 1 task per GPU worker
+            - --loglevel=info
+            - --without-heartbeat
+          env:
+            - name: ENVIRONMENT
+              value: "production"
+            - name: CUDA_VISIBLE_DEVICES
+              value: "0"
+            - name: PYTORCH_CUDA_ALLOC_CONF
+              value: "max_split_size_mb:512,expandable_segments:True"
+          envFrom:
+            - secretRef:
+                name: genai-secrets
+          resources:
+            requests:
+              cpu: "4"
+              memory: "32Gi"
+              nvidia.com/gpu: "1"
+            limits:
+              cpu: "8"
+              memory: "64Gi"
+              nvidia.com/gpu: "1"
+          volumeMounts:
+            - name: model-cache
+              mountPath: /model-cache
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: model-cache-pvc
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi   # large shared memory for PyTorch DataLoader
+---
+# Triton Inference Server
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: triton-server
+  namespace: genai-video
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: triton-server
+  template:
+    metadata:
+      labels:
+        app: triton-server
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-a100
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: triton
+          image: nvcr.io/nvidia/tritonserver:24.01-py3
+          args:
+            - tritonserver
+            - --model-repository=gs://$(GCS_BUCKET_MODELS)/triton-models
+            - --http-port=8000
+            - --grpc-port=8001
+            - --metrics-port=8002
+            - --log-verbose=0
+            - --backend-config=python,shm-default-byte-size=67108864
+          env:
+            - name: GCS_BUCKET_MODELS
+              value: "genai-video-prod-models"
+          ports:
+            - containerPort: 8000
+              name: http
+            - containerPort: 8001
+              name: grpc
+            - containerPort: 8002
+              name: metrics
+          resources:
+            requests:
+              nvidia.com/gpu: "1"
+              memory: "32Gi"
+            limits:
+              nvidia.com/gpu: "1"
+              memory: "64Gi"
+          readinessProbe:
+            httpGet:
+              path: /v2/health/ready
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: triton-server
+  namespace: genai-video
+spec:
+  selector:
+    app: triton-server
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+    - name: grpc
+      port: 8001
+      targetPort: 8001
+    - name: metrics
+      port: 8002
+      targetPort: 8002

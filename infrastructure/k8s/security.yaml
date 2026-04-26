@@ -1,0 +1,270 @@
+# infrastructure/k8s/security.yaml
+# Network policies, RBAC, and pod security standards for the genai-video namespace.
+
+---
+# Namespace with pod security enforcement
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: genai-video
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit:   restricted
+    pod-security.kubernetes.io/warn:    restricted
+
+---
+# Default-deny all ingress + egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: genai-video
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# API pods: allow ingress from ingress controller, egress to workers + external
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-ingress-egress
+  namespace: genai-video
+spec:
+  podSelector:
+    matchLabels:
+      app: genai-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8000
+  egress:
+    # Redis
+    - to:
+        - podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - port: 6379
+    # PostgreSQL
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+    # Triton gRPC
+    - to:
+        - podSelector:
+            matchLabels:
+              app: triton-server
+      ports:
+        - port: 8001
+        - port: 8000
+    # MLflow
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mlflow
+      ports:
+        - port: 5000
+    # DNS
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # External HTTPS (HuggingFace, GCS, W&B)
+    - ports:
+        - port: 443
+
+---
+# GPU workers: allow egress to Redis + Triton + GCS
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-worker-egress
+  namespace: genai-video
+spec:
+  podSelector:
+    matchLabels:
+      app: genai-gpu-worker
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app: triton-server
+      ports:
+        - port: 8001
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 443
+
+---
+# Service Account for API pods
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: genai-api-sa
+  namespace: genai-video
+  annotations:
+    iam.gke.io/gcp-service-account: genai-api@PROJECT_ID.iam.gserviceaccount.com
+
+---
+# Service Account for GPU workers
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: genai-worker-sa
+  namespace: genai-video
+  annotations:
+    iam.gke.io/gcp-service-account: genai-worker@PROJECT_ID.iam.gserviceaccount.com
+
+---
+# RBAC: API SA can read secrets in its namespace only
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: genai-api-role
+  namespace: genai-video
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: genai-api-rolebinding
+  namespace: genai-video
+subjects:
+  - kind: ServiceAccount
+    name: genai-api-sa
+    namespace: genai-video
+roleRef:
+  kind: Role
+  name: genai-api-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# PodDisruptionBudget: keep at least 2 API pods during node drain
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: genai-api-pdb
+  namespace: genai-video
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: genai-api
+
+---
+# GPU worker PDB: allow 1 disruption at a time
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: genai-worker-pdb
+  namespace: genai-video
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: genai-gpu-worker
+
+---
+# Secret template (values injected by Terraform / external-secrets operator)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: genai-secrets
+  namespace: genai-video
+  annotations:
+    kubernetes.io/description: "Platform secrets — managed by External Secrets Operator"
+type: Opaque
+# Keys populated by ESO from GCP Secret Manager:
+#   jwt-secret-key
+#   database-url
+#   redis-url
+#   wandb-api-key
+
+---
+# GKE ManagedCertificate for automatic TLS via GCP Certificate Manager
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: genai-api-cert
+  namespace: genai-video
+spec:
+  domains:
+    - api.genai-video.example.com
+
+---
+# BackendConfig: 300s timeout (video generation), Cloud Armor WAF, health check
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: genai-api-backend-config
+  namespace: genai-video
+spec:
+  timeoutSec: 300
+  connectionDraining:
+    drainingTimeoutSec: 60
+  securityPolicy:
+    name: genai-video-security-policy
+  healthCheck:
+    checkIntervalSec: 10
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+    type: HTTP
+    requestPath: /health/ready
+
+---
+# GKE Ingress backed by GCP External Application Load Balancer
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: genai-api-ingress
+  namespace: genai-video
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: "genai-video-api-ip"
+    networking.gke.io/managed-certificates: "genai-api-cert"
+    kubernetes.io/ingress.allow-http: "false"
+spec:
+  rules:
+    - host: api.genai-video.example.com
+      http:
+        paths:
+          - path: /*
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: genai-api-svc
+                port:
+                  number: 80

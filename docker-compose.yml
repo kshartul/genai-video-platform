@@ -1,0 +1,163 @@
+version: "3.9"
+
+# Local development stack — mirrors production topology without GPUs.
+# GPU workers use CPU fallback mode (stub Triton client).
+# Run: docker compose up -d
+
+services:
+  # ── FastAPI API ────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.api
+    ports:
+      - "8000:8000"
+    environment:
+      ENVIRONMENT: development
+      DEBUG: "true"
+      JWT_SECRET_KEY: "dev-secret-key-minimum-32-characters-long"
+      DATABASE_URL: "postgresql+asyncpg://genai:genai@postgres:5432/genai_video"
+      REDIS_URL: "redis://redis:6379/0"
+      CELERY_BROKER_URL: "redis://redis:6379/1"
+      CELERY_RESULT_BACKEND: "redis://redis:6379/2"
+      TRITON_URL: "grpc://triton:8001"
+      MLFLOW_TRACKING_URI: "http://mlflow:5000"
+      STORAGE_BACKEND: "gcs"
+      STORAGE_BUCKET_PROCESSED: "genai-video-processed-dev"
+    volumes:
+      - .:/app
+      - model-cache:/model-cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
+    restart: unless-stopped
+
+  # ── Celery Worker (CPU mode) ───────────────────────────────────────────
+  worker:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.api  # use API image for dev
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: "postgresql+asyncpg://genai:genai@postgres:5432/genai_video"
+      REDIS_URL: "redis://redis:6379/0"
+      CELERY_BROKER_URL: "redis://redis:6379/1"
+      CELERY_RESULT_BACKEND: "redis://redis:6379/2"
+    volumes:
+      - .:/app
+      - model-cache:/model-cache
+    depends_on:
+      - redis
+    command: >
+      celery -A services.queue.celery_tasks.celery_app worker
+      --queues=gpu-high
+      --concurrency=2
+      --loglevel=debug
+    restart: unless-stopped
+
+  # ── Celery Flower (queue monitoring) ──────────────────────────────────
+  flower:
+    image: mher/flower:2.0
+    ports:
+      - "5555:5555"
+    environment:
+      CELERY_BROKER_URL: "redis://redis:6379/1"
+      FLOWER_PORT: 5555
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: genai_video
+      POSTGRES_USER: genai
+      POSTGRES_PASSWORD: genai
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U genai -d genai_video"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ── Redis ─────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 2gb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # ── MLflow ────────────────────────────────────────────────────────────
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.12.1
+    ports:
+      - "5000:5000"
+    environment:
+      MLFLOW_BACKEND_STORE_URI: "postgresql://genai:genai@postgres:5432/genai_video"
+      MLFLOW_DEFAULT_ARTIFACT_ROOT: "/mlflow/artifacts"
+    volumes:
+      - mlflow-artifacts:/mlflow/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri postgresql://genai:genai@postgres:5432/genai_video
+      --default-artifact-root /mlflow/artifacts
+    restart: unless-stopped
+
+  # ── Prometheus ────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+    restart: unless-stopped
+
+  # ── Grafana ───────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.3.3
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infrastructure/monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
+  mlflow-artifacts:
+  prometheus-data:
+  grafana-data:
+  model-cache:

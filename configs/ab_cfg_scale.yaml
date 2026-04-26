@@ -1,0 +1,24 @@
+# configs/ab_cfg_scale.yaml
+# A/B test: compare guidance_scale 7.5 (control) vs 9.5 (treatment)
+# Run: python -m cli.manage ab create --config configs/ab_cfg_scale.yaml
+
+name: cfg-scale-test-v1
+description: "Compare CFG scale 7.5 vs 9.5 for text-to-video quality"
+primary_metric: clip_score
+min_sample_size: 200
+
+traffic_split:
+  control: 0.5
+  treatment: 0.5
+
+arms:
+  control:
+    guidance_scale: 7.5
+    num_inference_steps: 25
+    model_id: stabilityai/stable-video-diffusion-img2vid-xt
+    description: "Current production config"
+  treatment:
+    guidance_scale: 9.5
+    num_inference_steps: 25
+    model_id: stabilityai/stable-video-diffusion-img2vid-xt
+    description: "Higher CFG scale — potentially more prompt-adherent"

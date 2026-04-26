@@ -1,0 +1,330 @@
+name: Infrastructure — GenAI Video Platform
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infrastructure/terraform/**"
+      - "infrastructure/k8s/**"
+      - ".github/workflows/infra.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "infrastructure/terraform/**"
+      - "infrastructure/k8s/**"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Terraform action"
+        required: true
+        default: "plan"
+        type: choice
+        options: [plan, apply, destroy]
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  GKE_CLUSTER: genai-video-prod-gke
+  GKE_REGION: us-central1
+  TF_DIR: infrastructure/terraform
+  TF_VERSION: "1.7.5"
+
+jobs:
+  # ── Terraform format & validate ───────────────────────────────────────────────
+  tf-validate:
+    name: Terraform Validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform fmt check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false
+
+      - name: Terraform validate
+        run: terraform validate
+
+  # ── Terraform plan ────────────────────────────────────────────────────────────
+  tf-plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    needs: tf-validate
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+    outputs:
+      exitcode: ${{ steps.plan.outputs.exitcode }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform init
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="prefix=terraform/state"
+
+      - name: Terraform plan
+        id: plan
+        run: |
+          terraform plan \
+            -var="project_id=${{ env.PROJECT_ID }}" \
+            -var="github_repo=${{ github.repository }}" \
+            -detailed-exitcode \
+            -out=tfplan \
+            2>&1 | tee plan.txt
+          echo "exitcode=${PIPESTATUS[0]}" >> $GITHUB_OUTPUT
+
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: |
+            infrastructure/terraform/tfplan
+            infrastructure/terraform/plan.txt
+          retention-days: 5
+
+      - name: Post plan summary to PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('infrastructure/terraform/plan.txt', 'utf8');
+            const truncated = plan.length > 60000 ? plan.slice(0, 60000) + '\n...(truncated)' : plan;
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `### Terraform Plan\n\`\`\`hcl\n${truncated}\n\`\`\``
+            });
+
+  # ── Terraform apply ───────────────────────────────────────────────────────────
+  tf-apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+    needs: tf-plan
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply')
+    environment:
+      name: infrastructure
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: infrastructure/terraform/
+
+      - name: Terraform init
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="prefix=terraform/state"
+
+      - name: Terraform apply
+        run: terraform apply -auto-approve tfplan
+
+      - name: Capture Terraform outputs
+        id: tf-outputs
+        run: |
+          echo "gke_endpoint=$(terraform output -raw gke_cluster_endpoint)" >> $GITHUB_OUTPUT
+          echo "sa_worker=$(terraform output -raw sa_worker_email)" >> $GITHUB_OUTPUT
+          echo "sa_api=$(terraform output -raw sa_api_email)" >> $GITHUB_OUTPUT
+
+  # ── GKE cluster configuration ─────────────────────────────────────────────────
+  configure-gke:
+    name: Configure GKE Cluster
+    runs-on: ubuntu-latest
+    needs: tf-apply
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.GKE_CLUSTER }}
+          location: ${{ env.GKE_REGION }}
+
+      - name: Create namespaces
+        run: |
+          kubectl create namespace genai-video --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create namespace monitoring  --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Apply RBAC and security policies
+        run: kubectl apply -f infrastructure/k8s/security.yaml -n genai-video
+
+      - name: Configure Workload Identity bindings
+        run: |
+          PROJECT="${{ env.PROJECT_ID }}"
+
+          if [[ -z "${PROJECT}" ]]; then
+            echo "ERROR: GCP_PROJECT_ID secret is not set" && exit 1
+          fi
+
+          # Derive SA emails from PROJECT_ID (account IDs are fixed by Terraform)
+          SA_API="genai-api@${PROJECT}.iam.gserviceaccount.com"
+          SA_WORKER="genai-worker@${PROJECT}.iam.gserviceaccount.com"
+
+          # Bind each SA so its corresponding K8s ServiceAccount can impersonate it
+          gcloud iam service-accounts add-iam-policy-binding "${SA_API}" \
+            --project="${PROJECT}" \
+            --role=roles/iam.workloadIdentityUser \
+            --member="serviceAccount:${PROJECT}.svc.id.goog[genai-video/genai-api]"
+
+          gcloud iam service-accounts add-iam-policy-binding "${SA_WORKER}" \
+            --project="${PROJECT}" \
+            --role=roles/iam.workloadIdentityUser \
+            --member="serviceAccount:${PROJECT}.svc.id.goog[genai-video/genai-gpu-worker]"
+
+  # ── Install Helm charts (platform components) ─────────────────────────────────
+  install-helm-charts:
+    name: Install Platform Helm Charts
+    runs-on: ubuntu-latest
+    needs: configure-gke
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.GKE_CLUSTER }}
+          location: ${{ env.GKE_REGION }}
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: "3.14.0"
+
+      - name: Add Helm repositories
+        run: |
+          helm repo add external-secrets  https://charts.external-secrets.io
+          helm repo add kedacore          https://kedacore.github.io/charts
+          helm repo add gpu-helm-charts   https://nvidia.github.io/dcgm-exporter/helm-charts
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo update
+
+      - name: Install External Secrets Operator
+        run: |
+          helm upgrade --install external-secrets external-secrets/external-secrets \
+            --namespace external-secrets \
+            --create-namespace \
+            --set installCRDs=true \
+            --wait --timeout=5m
+
+      - name: Install KEDA
+        run: |
+          helm upgrade --install keda kedacore/keda \
+            --namespace keda \
+            --create-namespace \
+            --wait --timeout=5m
+
+      - name: Install DCGM Exporter
+        run: |
+          helm upgrade --install dcgm-exporter gpu-helm-charts/dcgm-exporter \
+            --namespace monitoring \
+            --create-namespace \
+            --set serviceMonitor.enabled=true \
+            --wait --timeout=5m
+
+      - name: Install Prometheus + Grafana (kube-prometheus-stack)
+        run: |
+          helm upgrade --install kube-prometheus-stack \
+            prometheus-community/kube-prometheus-stack \
+            --namespace monitoring \
+            --create-namespace \
+            --set prometheus.prometheusSpec.retention=15d \
+            --set prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage=50Gi \
+            --set grafana.adminPassword="${{ secrets.GRAFANA_ADMIN_PASSWORD }}" \
+            --wait --timeout=10m
+
+  # ── Populate Secret Manager ───────────────────────────────────────────────────
+  populate-secrets:
+    name: Populate GCP Secret Manager
+    runs-on: ubuntu-latest
+    needs: tf-apply
+
+    steps:
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Write secrets to Secret Manager
+        run: |
+          set_secret() {
+            local name="$1" value="$2"
+            if gcloud secrets describe "${name}" --project="${{ env.PROJECT_ID }}" &>/dev/null; then
+              echo "${value}" | gcloud secrets versions add "${name}" \
+                --project="${{ env.PROJECT_ID }}" --data-file=-
+            else
+              echo "${value}" | gcloud secrets create "${name}" \
+                --project="${{ env.PROJECT_ID }}" --data-file=- --replication-policy=automatic
+            fi
+          }
+
+          set_secret "jwt-secret-key"      "${{ secrets.JWT_SECRET_KEY }}"
+          set_secret "wandb-api-key"        "${{ secrets.WANDB_API_KEY }}"
+          set_secret "grafana-admin-password" "${{ secrets.GRAFANA_ADMIN_PASSWORD }}"
+
+      - name: Apply External Secrets manifests
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.GKE_CLUSTER }}
+          location: ${{ env.GKE_REGION }}
+
+      - run: kubectl apply -f infrastructure/k8s/external-secrets.yaml -n genai-video

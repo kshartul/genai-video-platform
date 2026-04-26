@@ -1,0 +1,41 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+timeout = 120
+addopts = "-v --tb=short"
+markers = [
+    "unit: fast unit tests (no external deps)",
+    "integration: requires Redis",
+    "e2e: full stack tests",
+    "gpu: requires CUDA GPU",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM", "TCH"]
+ignore = ["E501", "B008", "N812"]
+exclude = ["migrations/", "infrastructure/"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
+exclude = ["tests/", "infrastructure/"]
+
+[tool.coverage.run]
+source = ["core", "api", "services", "pipelines", "mlops", "models"]
+omit = ["*/tests/*", "*/migrations/*"]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
+    "pass",
+]
